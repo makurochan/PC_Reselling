@@ -157,6 +157,24 @@ export const packagesApi = {
   remove: (id) => http.delete(`/packages/${id}`)
 }
 
+// 回款对账：买家、收款银行卡、回款流水（见后端 api/paybacks_api.py）。
+// 余额不落库，ledger 每次按包裹价值与回款现算，写完任何一样都重拉它
+export const paybacksApi = {
+  // { buyers: [按买家汇总], entries: [包裹与回款混排，新的在前，带滚动余额] }
+  ledger: () => http.get('/ledger'),
+  create: (payload) => http.post('/paybacks', payload),
+  update: (id, payload) => http.put(`/paybacks/${id}`, payload),
+  remove: (id) => http.delete(`/paybacks/${id}`),
+  buyers: () => http.get('/buyers'),
+  createBuyer: (payload) => http.post('/buyers', payload),
+  updateBuyer: (id, payload) => http.put(`/buyers/${id}`, payload),
+  removeBuyer: (id) => http.delete(`/buyers/${id}`),
+  bankCards: () => http.get('/bank-cards'),
+  createBankCard: (payload) => http.post('/bank-cards', payload),
+  updateBankCard: (id, payload) => http.put(`/bank-cards/${id}`, payload),
+  removeBankCard: (id) => http.delete(`/bank-cards/${id}`)
+}
+
 export const optionsApi = {
   enums: () => http.get('/options/enums'),
   brands: () => http.get('/options/brands'),

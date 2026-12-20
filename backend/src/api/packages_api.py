@@ -20,6 +20,9 @@
 **一张卡只能在一个包裹里**：已经装进别的包裹的卡不出现在候选里，保存时也再拦一道
 （两个弹窗同时开着时候选可能是旧的）。要换包裹，先从原来那个包裹里移出来。
 
+**买家**（``buyer_id``）决定这个包裹记在哪本回款账上（见 api/paybacks_api.py）。请求体里没带
+这个字段时保留原值而不是清空：升级前还开着的旧页面保存一次，不该把包裹从买家的账上摘掉。
+
 关联整体提交、先删后插：这些行上没有挂任何东西，行 id 换了无所谓（与部件不同，
 见 devices_api._write_parts）。
 """
@@ -65,6 +68,7 @@ def _blank_to_none(v: Optional[str]) -> Optional[str]:
 class PackagePayload(BaseModel):
     # 留空 = 保存时按年自动编号；新建弹窗预填的那个只是预览，见 /packages/next-no
     package_no: Optional[str] = Field(default=None, max_length=32)
+    buyer_id: Optional[int] = None
     tracking_no: Optional[str] = Field(default=None, max_length=64)
     pack_date: Optional[dt.date] = None
     value_cny: Optional[float] = Field(default=None, ge=0)
@@ -147,10 +151,22 @@ def _load_cards(package_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
     return out
 
 
-def _serialize(row: Dict[str, Any], card_items: List[Dict[str, Any]]) -> Dict[str, Any]:
+def buyer_names() -> Dict[int, str]:
+    """{买家 id: 名字}。买家就几行，每次现查，用法同 people.names()。"""
+    return {int(r["id"]): r["name"] for r in db.query("SELECT id, name FROM buyers")}
+
+
+def _serialize(row: Dict[str, Any], card_items: List[Dict[str, Any]],
+               buyers: Optional[Dict[int, str]] = None) -> Dict[str, Any]:
+    buyer_id = row.get("buyer_id")
+    if buyers is None and buyer_id:
+        buyers = buyer_names()
     return {
         "id": row["id"],
         "package_no": row["package_no"],
+        "buyer_id": buyer_id,
+        # 只给页面显示，认买家一律用 buyer_id
+        "buyer": (buyers or {}).get(int(buyer_id)) if buyer_id else None,
         "tracking_no": row.get("tracking_no"),
         "pack_date": _iso(row.get("pack_date")),
         "value_cny": cards._round(cards._dec(row.get("value_cny"))),
@@ -176,7 +192,8 @@ def list_packages():
     回款筛选在前端做：一个包裹一行，量不大，切筛选不必再请求一次。"""
     rows = db.query("SELECT * FROM packages ORDER BY pack_date IS NOT NULL, pack_date DESC, id DESC")
     card_map = _load_cards([int(r["id"]) for r in rows])
-    return {"items": [_serialize(r, card_map.get(int(r["id"]), [])) for r in rows]}
+    buyers = buyer_names()
+    return {"items": [_serialize(r, card_map.get(int(r["id"]), []), buyers) for r in rows]}
 
 
 @router.get("/next-no")
@@ -231,20 +248,23 @@ def _check_cards(card_ids: List[int], package_id: Optional[int]) -> List[int]:
 def _write(package_id: Optional[int], payload: PackagePayload) -> int:
     card_ids = _check_cards(payload.card_ids, package_id)
     package_no = payload.package_no or next_package_no()
-    values = (package_no, payload.tracking_no, payload.pack_date, payload.value_cny, payload.contents,
+    buyer_id = payload.buyer_id
+    if package_id is not None and "buyer_id" not in payload.model_fields_set:
+        buyer_id = db.query_scalar("SELECT buyer_id FROM packages WHERE id = %s", (package_id,))
+    values = (package_no, buyer_id, payload.tracking_no, payload.pack_date, payload.value_cny, payload.contents,
               int(payload.paid_back), payload.note)
     try:
         with db.transaction() as cur:
             if package_id is None:
                 cur.execute(
-                    "INSERT INTO packages (package_no, tracking_no, pack_date, value_cny, contents, paid_back, note) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO packages (package_no, buyer_id, tracking_no, pack_date, value_cny, contents, paid_back, note) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                     values,
                 )
                 package_id = int(cur.lastrowid)
             else:
                 cur.execute(
-                    "UPDATE packages SET package_no = %s, tracking_no = %s, pack_date = %s, value_cny = %s, contents = %s, "
+                    "UPDATE packages SET package_no = %s, buyer_id = %s, tracking_no = %s, pack_date = %s, value_cny = %s, contents = %s, "
                     "paid_back = %s, note = %s WHERE id = %s",
                     values + (package_id,),
                 )
@@ -258,6 +278,9 @@ def _write(package_id: Optional[int], payload: PackagePayload) -> int:
         # 1062 = 撞了唯一键。包裹关联已去重，能撞的只有打包编号
         if exc.args and exc.args[0] == 1062:
             raise HTTPException(status_code=400, detail=f"打包编号 {package_no} 已经存在")
+        # 1452 = 外键指向的行不存在，这里只可能是买家刚被删掉
+        if exc.args and exc.args[0] == 1452:
+            raise HTTPException(status_code=400, detail="买家不存在，请刷新后重选")
         raise
     return package_id
 

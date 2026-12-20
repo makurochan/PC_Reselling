@@ -800,11 +800,30 @@ _TABLES: List[Tuple[str, str]] = [
         """,
     ),
     (
+        "buyers",
+        """
+        CREATE TABLE IF NOT EXISTS buyers (
+            id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            name        VARCHAR(64) NOT NULL,
+            note        VARCHAR(255) NULL,
+            -- 名下有包裹或回款的删不掉（外键 RESTRICT），不再往来的停用：下拉里不列，账照常显示
+            is_active   TINYINT(1) NOT NULL DEFAULT 1,
+            created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_buyers_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='买家（收货、打款的一方）。每个买家一本账，见 api/paybacks_api.py'
+        """,
+    ),
+    (
         "packages",
         """
         CREATE TABLE IF NOT EXISTS packages (
             id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
             package_no  VARCHAR(32) NOT NULL COMMENT '打包编号 PKG-2026-0001',
+            -- 寄给谁。NULL = 未指定，记在「未指定买家」那本账上。老库由 _MIGRATIONS 补列、
+            -- _migrate_package_buyer_fk 补外键
+            buyer_id    INT UNSIGNED NULL,
             -- 单号常常是打完包、交给快递之后才有，所以可空，回头再补
             tracking_no VARCHAR(64) NULL COMMENT '快递单号',
             pack_date   DATE NULL COMMENT '打包日期',
@@ -821,7 +840,8 @@ _TABLES: List[Tuple[str, str]] = [
             PRIMARY KEY (id),
             UNIQUE KEY uk_packages_package_no (package_no),
             KEY idx_packages_tracking_no (tracking_no),
-            KEY idx_packages_pack_date (pack_date)
+            KEY idx_packages_pack_date (pack_date),
+            CONSTRAINT fk_packages_buyer FOREIGN KEY (buyer_id) REFERENCES buyers (id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           COMMENT='包裹打包：一个打包编号一行，装了哪几张卡、单号、回款没有，见 api/packages_api.py'
         """,
@@ -843,6 +863,48 @@ _TABLES: List[Tuple[str, str]] = [
                 REFERENCES cards (id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           COMMENT='包裹里装了哪几张显卡。删卡时连带摘掉，包裹本身留着'
+        """,
+    ),
+    (
+        "bank_cards",
+        """
+        CREATE TABLE IF NOT EXISTS bank_cards (
+            id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            bank        VARCHAR(64) NOT NULL COMMENT '开户行，如 招商银行 / 工商银行 某某支行',
+            holder      VARCHAR(64) NULL COMMENT '户名',
+            -- 存去掉空格的完整号码：回款时要整串报给买家，只存尾号就得另找地方抄
+            card_no     VARCHAR(32) NOT NULL COMMENT '卡号 / 账号',
+            note        VARCHAR(255) NULL,
+            is_active   TINYINT(1) NOT NULL DEFAULT 1,
+            created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_bank_cards_card_no (card_no)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='收款银行卡：回款打进哪张卡。被回款引用的删不掉，只能停用'
+        """,
+    ),
+    (
+        "paybacks",
+        """
+        CREATE TABLE IF NOT EXISTS paybacks (
+            id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            -- NULL 与包裹上的 NULL 是同一本账（未指定买家）
+            buyer_id     INT UNSIGNED NULL,
+            -- 打进哪张卡；不填 = 没记（现金、别人代收）
+            bank_card_id INT UNSIGNED NULL,
+            pay_date     DATE NOT NULL,
+            amount_cny   DECIMAL(14,2) NOT NULL COMMENT '回款金额（人民币）',
+            note         VARCHAR(500) NULL,
+            created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                             ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_paybacks_buyer (buyer_id, pay_date),
+            KEY idx_paybacks_card (bank_card_id),
+            CONSTRAINT fk_paybacks_buyer FOREIGN KEY (buyer_id) REFERENCES buyers (id),
+            CONSTRAINT fk_paybacks_bank_card FOREIGN KEY (bank_card_id) REFERENCES bank_cards (id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='回款流水：买家一笔一笔打回来的钱。只记流水算余额，不改包裹与卡的状态，见 api/paybacks_api.py'
         """,
     ),
 ]
@@ -905,6 +967,8 @@ _MIGRATIONS: List[Tuple[str, str, str]] = [
     ("gpu_models", "category", "category VARCHAR(24) NOT NULL DEFAULT 'gpu' AFTER id"),
     ("gpu_models", "expected_price", "expected_price DECIMAL(14,2) NULL"),
     ("packages", "value_cny", "value_cny DECIMAL(14,2) NULL AFTER pack_date"),
+    # 包裹寄给哪个买家（回款对账按买家分账）。外键由 _migrate_package_buyer_fk 补
+    ("packages", "buyer_id", "buyer_id INT UNSIGNED NULL AFTER package_no"),
 ]
 
 
@@ -1401,6 +1465,17 @@ def _migrate_owner_fks() -> None:
                        f"FOREIGN KEY ({col}) REFERENCES users (id)")
 
 
+def _migrate_package_buyer_fk() -> None:
+    """老库的 packages 先于 buyers 建好，buyer_id 由 _MIGRATIONS 补列，外键只能在这里补。"""
+    has_fk = int(db.query_scalar(
+        "SELECT COUNT(*) AS c FROM information_schema.TABLE_CONSTRAINTS "
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'packages' AND CONSTRAINT_NAME = 'fk_packages_buyer'",
+        default=0) or 0)
+    if not has_fk:
+        log.info("迁移：packages.buyer_id 增加指向 buyers 的外键")
+        db.execute("ALTER TABLE packages ADD CONSTRAINT fk_packages_buyer FOREIGN KEY (buyer_id) REFERENCES buyers (id)")
+
+
 # 归属人 / 出资人原来存的是名字（取自 fund_contributors 字典），改成关联用户之后要把存量
 # 名字换成 users.id：每个出现过的名字先按「用户名或显示名相同」找人，找不到就以这个名字
 # 为用户名建一个号（没有本地密码、不是管理员，管理员之后在用户管理里改名、设密码即可）。
@@ -1497,6 +1572,7 @@ def init() -> None:
     _migrate_injection_earmark_fk()
     _migrate_injection_sale_links()
     _migrate_owner_fks()
+    _migrate_package_buyer_fk()
     _migrate_shares_to_owner()
     # 必须在 _migrate_shares_to_owner（它写的还是名字）之后、_sync_sale_returns 之前：
     # 回流同步按 owner_id 找人，id 还没填的话会把全部回流当成「没有归属人」删掉

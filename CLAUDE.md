@@ -8,7 +8,7 @@ PC Reselling Manager：管理从雅虎拍卖 / 煤炉购入、在中国出售的
 **业务规则的权威说明在各领域模块的模块 docstring 里**，改逻辑前先读对应的那一份：
 [cards.py](backend/src/cards.py)（汇率口径与金额换算）、[devices.py](backend/src/devices.py)（整机一进多出）、
 [funds.py](backend/src/funds.py)（资金池 FIFO 分摊）、[fx/service.py](backend/src/fx/service.py)（今天用中行实时牌价、历史用欧洲央行）、
-[api/inventory_api.py](backend/src/api/inventory_api.py)（合并列表）、[api/packages_api.py](backend/src/api/packages_api.py)（包裹打包，回款不改卡的状态）、[catalog.py](backend/src/catalog.py)（品牌型号字典与预计利润）、[schema.py](backend/src/schema.py) 顶部（状态流转与全部枚举）。
+[api/inventory_api.py](backend/src/api/inventory_api.py)（合并列表）、[api/packages_api.py](backend/src/api/packages_api.py)（包裹打包，回款不改卡的状态）、[api/paybacks_api.py](backend/src/api/paybacks_api.py)（回款对账：按买家滚欠款余额、银行卡）、[catalog.py](backend/src/catalog.py)（品牌型号字典与预计利润）、[schema.py](backend/src/schema.py) 顶部（状态流转与全部枚举）。
 本文件补充的是这些 docstring 之外的东西——命令、跨文件的结构约定、以及容易踩的坑。
 
 代码与注释一律中文，docstring 解释**为什么这么做**而不是复述代码做了什么，新增代码保持同一风格。
@@ -207,6 +207,17 @@ RESTRICT），**不存名字**——用户名和显示名都能改，存名字�
 
 已停用、只留不删：出资比例 `fund_shares`（迁移时读过一次）、`fund_source` / `pool_confirmed_at`
 两列（原来的「确认扣除」闸门）。分红也随出资比例一起去掉了——一件货只有一个归属人，利润就是他的。
+
+### 包裹回款
+
+「包裹回款」页（`views/Packages`）是包裹打包与回款对账合在一起的四个标签：对账 / 包裹 / 银行卡 / 买家。
+**一个买家一本账**：包裹价值是应收、`paybacks` 是回款，欠款余额与逐行滚动余额都由 `/ledger` 现算、
+不落库；回款只记流水，**不改**包裹的「已回款」标记，也不碰卡的状态和资金池（规则在 `paybacks_api.py`
+的 docstring）。数据全由 `index.vue` 持有、各标签页只排版，两个编辑弹窗（`PackageEditor` /
+`PaybackEditor`）也挂在那一层——任何一样改了余额都要重滚，分开拉必然出现一边是旧数。
+这两个弹窗**没有保存按钮**，用的是同一份 `useAutoSave`：新建的那一行在第一次改动（回款要日期金额填齐）
+时才建出来，关闭走 `before-close` 先 flush，这一轮存过才通知页面重拉。
+包裹请求体里没带 `buyer_id` 时保留原值（旧页面保存不该把包裹从买家账上摘掉）。
 
 ### 实物置换
 
