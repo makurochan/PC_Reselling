@@ -21,6 +21,24 @@
   强制下线。令牌默认永不过期（auth.py），不 +1 的话停用之前签出去的那张照样能用。
 
 门户单点登录建的号没有本地密码（security.NO_PASSWORD），这里重置一次密码它就能两种方式登录。
+
+**合并**（``merge``）：同一个人有了两个号（比如先手建了一个只当名单用的，后来他从门户登录
+又自动建了一个），名下的货和钱分在两边，资金池也就成了两个池子。合并把被并的那个号名下的
+全部东西改挂到保留的号上，再删掉被并的号：
+
+- 搬的是 ``people.REFERENCES`` 那五列加上 ``owner_set_by``。后者不搬的话，被并的人当初改过
+  归属的那些货，「改归属的人」就指向一个不存在的 id，等于没人能替他改回来。
+- 保留的号自己的用户名、密码、显示名、权限一概不动——合并是「账归到一起」，不是「两份资料
+  取并集」，想要被并那个号的名字，合并后在编辑里改。
+- **保留哪一个由门户绑定决定，不由调用方决定**：两个都没绑门户，保留调用方选的 ``with_id``；
+  只有一个绑了门户，保留绑了的那个——这个人往后从门户登录，进的必须是合并后的号，而绑定认的是
+  门户的 sub，改挂绑定等于替人改绑（identity.py 不做这件事，这里也不做）。**两个都绑了门户
+  的不许合并**：那是门户里的两个账号，留哪个都会让另一个下次登录时自动重建一个空号，
+  这得先在门户那边理清楚。
+- 被并的号随即删除，它签出去的令牌在下一个请求就 401。护栏与删除相同：不能把自己并掉，
+  不能并掉最后一个启用中的管理员。
+- 两个人的扣款与注资合进了同一个池子，先进先出的顺序整个变了，所以事后必须 ``funds.rebuild()``。
+  货的归属人与它扣款的出资人是一起换的，二者依旧一致，不需要再逐件 sync。
 """
 
 from __future__ import annotations
@@ -30,7 +48,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from src import db, people
+from src import db, funds, people
 from src.auth import USER_COLUMNS, public_user, require_admin
 from src.portal_sso import identity
 from src.security import NO_PASSWORD, hash_password
@@ -55,6 +73,10 @@ class UserUpdatePayload(BaseModel):
 
 class PasswordPayload(BaseModel):
     password: str = Field(min_length=8, max_length=128)
+
+
+class MergePayload(BaseModel):
+    with_id: int = Field(gt=0)   # 和路径上的 user_id 合并的那个号；谁留谁删见模块文档
 
 
 def _ts(value) -> Optional[str]:
@@ -219,3 +241,37 @@ def delete_user(user_id: int, claims: dict = Depends(require_admin)):
     # 门户绑定随外键级联删掉
     db.execute("DELETE FROM users WHERE id = %s", (user_id,))
     return {"ok": True}
+
+
+@router.post("/{user_id}/merge")
+def merge_user(user_id: int, payload: MergePayload, claims: dict = Depends(require_admin)):
+    """user_id 与 with_id 合成一个号：删掉的那个名下的货和钱全部改挂到留下的那个上。
+    谁留谁删由门户绑定决定，规则见模块文档。"""
+    if user_id == payload.with_id:
+        raise HTTPException(status_code=400, detail="不能和自己合并")
+    a, b = _get(user_id), _get(payload.with_id)
+    bound = identity.bound_users()
+    a_portal, b_portal = int(a["id"]) in bound, int(b["id"]) in bound
+    if a_portal and b_portal:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{a['username']} 和 {b['username']} 都绑定了门户账号，门户用户之间不能合并")
+    # 绑了门户的那个留下；都没绑就留调用方选的 with_id
+    keep, drop = (a, b) if a_portal else (b, a)
+    keep_id, drop_id = int(keep["id"]), int(drop["id"])
+    _guard_admin_loss(drop, int(claims["user_id"]), "合并掉")
+    moved = people.reference_counts(drop_id)
+
+    with db.transaction() as cur:
+        # 表名与列名只来自 people 里那两张固定的表
+        for table, col, _unit in people.REFERENCES:
+            cur.execute(f"UPDATE {table} SET {col} = %s WHERE {col} = %s", (keep_id, drop_id))
+        for table in people.SET_BY_TABLES:
+            cur.execute(f"UPDATE {table} SET owner_set_by = %s WHERE owner_set_by = %s",
+                        (keep_id, drop_id))
+        # 删掉的那个必定没绑门户（上面排过），没有绑定要处理
+        cur.execute("DELETE FROM users WHERE id = %s", (drop_id,))
+
+    # 两个池子合成一个，FIFO 要整体重算（资金池是全量派生数据，见 funds 模块文档）
+    funds.rebuild()
+    return {"user": _one(keep_id), "removed_id": drop_id, "moved": moved}

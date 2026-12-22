@@ -16,7 +16,10 @@ export const usersApi = {
   update: (id, payload) => http.put(`/users/${id}`, payload),
   resetPassword: (id, password) => http.post(`/users/${id}/password`, { password }),
   revoke: (id) => http.post(`/users/${id}/revoke`),
-  remove: (id) => http.delete(`/users/${id}`)
+  remove: (id) => http.delete(`/users/${id}`),
+  // id 与 withId 合成一个号（绑了门户的那个留下，都没绑就留 withId）；
+  // 回 { user: 留下的号, removed_id, moved: ['20 张显卡', …] }
+  merge: (id, withId) => http.post(`/users/${id}/merge`, { with_id: withId })
 }
 
 // 门户单点登录（门户当 OIDC 提供方，本系统当客户端），流程见后端 src/portal_sso/flow.py

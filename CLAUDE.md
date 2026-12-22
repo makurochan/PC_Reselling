@@ -193,7 +193,8 @@ INSERT IGNORE 补发布当天的 `fx_rates` 日价（一天以第一次取到的
 RESTRICT），**不存名字**——用户名和显示名都能改，存名字的话改一次名账就断成两截。显示名 =
 `display_name`，空则用户名（「甘」是 makuro 的显示名）；显示名在用户之间不许重复。接口输出里
 `owner` / `contributor` 是现查的显示名、只给页面看，认人一律用 `*_id`；批量序列化时传
-`people.names()` 免得逐行查。名下有货有钱的人删不掉，只能停用（历史照常显示，下拉不再列出）。
+`people.names()` 免得逐行查。名下有货有钱的人删不掉，只能停用（历史照常显示，下拉不再列出），或者在用户管理里**合并**进另一个号
+（`users_api.merge_user`：搬五列 + `owner_set_by` 后删号、重算资金池；绑了门户的一方留下，两个门户用户不许合并）。
 前端四处（显卡 / 整机 / 部件 / 资金池弹窗）都用 `components/OwnerSelect.vue`，候选是
 `meta.people`（`/options/people`），不能现敲新名字，人要先在「系统配置 → 用户」里建；用户管理
 页改动后 `meta.reloadPeople()`。老的 `owner` / `contributor` 名字列与 `fund_contributors` 字典只留

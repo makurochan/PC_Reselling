@@ -51,6 +51,9 @@ REFERENCES = (
     ("fund_draws", "contributor_id", "笔扣款"),
 )
 
+# 记着「谁改的归属人」的列（见 owner_change）。不算名下的东西，删人时不数，合并时要跟着搬
+SET_BY_TABLES = ("cards", "devices", "device_parts")
+
 
 def shown_name(row: Dict[str, Any]) -> str:
     return (row.get("display_name") or "").strip() or row["username"]

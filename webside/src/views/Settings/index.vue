@@ -163,6 +163,7 @@
               </el-button>
               <el-button size="small" @click="resetUserPwd(u)">{{ t('users.resetPwd') }}</el-button>
               <el-button size="small" @click="revokeUser(u)">{{ t('users.revoke') }}</el-button>
+              <el-button size="small" @click="openMergeDialog(u)">{{ t('users.merge') }}</el-button>
               <el-button size="small" type="danger" plain :disabled="u.id === auth.user?.id" @click="removeUser(u)">{{ t('common.delete') }}</el-button>
             </div>
           </div>
@@ -193,11 +194,12 @@
           <el-table-column :label="t('users.lastActive')" width="160">
             <template #default="{ row }"><span class="pcr-dim pcr-mono">{{ row.last_active_at || '—' }}</span></template>
           </el-table-column>
-          <el-table-column width="300" align="right">
+          <el-table-column width="360" align="right">
             <template #default="{ row }">
               <el-button size="small" text @click="openUserDialog(row)">{{ t('common.edit') }}</el-button>
               <el-button size="small" text @click="resetUserPwd(row)">{{ t('users.resetPwd') }}</el-button>
               <el-button size="small" text @click="revokeUser(row)">{{ t('users.revoke') }}</el-button>
+              <el-button size="small" text @click="openMergeDialog(row)">{{ t('users.merge') }}</el-button>
               <el-button size="small" text type="danger" :disabled="row.id === auth.user?.id" @click="removeUser(row)">{{ t('common.delete') }}</el-button>
             </template>
           </el-table-column>
@@ -225,6 +227,32 @@
         <template #footer>
           <el-button @click="userDialog = false">{{ t('common.cancel') }}</el-button>
           <el-button type="primary" :loading="userSaving" @click="submitUser">{{ t('common.save') }}</el-button>
+        </template>
+      </el-dialog>
+
+      <el-dialog v-model="mergeDialog" :title="t('users.merge')" width="460px" align-center>
+        <el-form label-width="110px" label-position="left">
+          <el-form-item :label="t('users.mergeFrom')">
+            <span>{{ userLabel(mergeFrom) }}</span>
+            <el-tag v-if="isPortal(mergeFrom)" size="small" type="success" effect="plain" class="ml">{{ t('users.viaPortal') }}</el-tag>
+          </el-form-item>
+          <el-form-item :label="t('users.mergeWith')" required>
+            <el-select v-model="mergeWith" :placeholder="t('users.mergeWithHint')" style="width: 100%"
+                       :no-data-text="t('users.mergeNoTarget')">
+              <el-option v-for="u in mergeTargets" :key="u.id" :value="u.id"
+                         :label="isPortal(u) ? `${userLabel(u)} · ${t('users.viaPortal')}` : userLabel(u)" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <div v-if="mergePlan" class="merge-plan">
+          <div>{{ t('users.mergeKeep') }}：<b>{{ userLabel(mergePlan.keep) }}</b></div>
+          <div>{{ t('users.mergeDrop') }}：<b class="danger">{{ userLabel(mergePlan.drop) }}</b></div>
+        </div>
+        <div class="pcr-dim hint">{{ t('users.mergeHint') }}</div>
+        <template #footer>
+          <el-button @click="mergeDialog = false">{{ t('common.cancel') }}</el-button>
+          <el-button type="danger" :loading="merging" :disabled="!mergePlan || mergePlan.drop.id === auth.user?.id"
+                     @click="submitMerge">{{ t('users.merge') }}</el-button>
         </template>
       </el-dialog>
     </template>
@@ -596,6 +624,46 @@ async function removeUser(row) {
     meta.reloadPeople().catch(() => {})
   } catch { /* 拦截器已提示 */ }
 }
+// 合并：两个号合成一个，删掉的那个名下的货和钱改挂到留下的那个上。
+// 谁留谁删由后端按门户绑定决定（绑了门户的留下，都没绑就留选中的那个，两个都绑了不许合并），
+// 这里照同一条规则预先摆出来给人看，以服务端为准（规则见后端 users_api）
+const mergeDialog = ref(false)
+const merging = ref(false)
+const mergeFrom = ref(null)
+const mergeWith = ref(null)
+const isPortal = (u) => Boolean(u) && u.portal_username !== null
+const userLabel = (u) => (!u ? '' : u.display_name === u.username ? u.username : `${u.display_name}（${u.username}）`)
+// 门户用户之间不能合并：从门户用户点开的，候选里只有普通用户
+const mergeTargets = computed(() => users.value.filter((u) =>
+  u.id !== mergeFrom.value?.id && !(isPortal(mergeFrom.value) && isPortal(u))))
+const mergePlan = computed(() => {
+  const other = users.value.find((u) => u.id === mergeWith.value)
+  if (!mergeFrom.value || !other) return null
+  return isPortal(mergeFrom.value) ? { keep: mergeFrom.value, drop: other } : { keep: other, drop: mergeFrom.value }
+})
+function openMergeDialog(row) {
+  mergeFrom.value = row
+  mergeWith.value = null
+  mergeDialog.value = true
+}
+async function submitMerge() {
+  const plan = mergePlan.value
+  if (!plan) return
+  const keep = plan.keep.username
+  try {
+    await ElMessageBox.confirm(t('users.mergeConfirm', { keep, drop: plan.drop.username }), t('users.merge'), { type: 'warning' })
+  } catch { return }
+  merging.value = true
+  try {
+    const { user, removed_id: removedId, moved } = await usersApi.merge(mergeFrom.value.id, mergeWith.value)
+    users.value = users.value.filter((x) => x.id !== removedId)
+    putUser(user)
+    mergeDialog.value = false
+    ElMessage.success(moved.length ? t('users.merged', { keep, moved: moved.join('、') }) : t('users.mergedEmpty', { keep }))
+  } catch { /* 拦截器已提示 */ } finally {
+    merging.value = false
+  }
+}
 
 // ---- 门户单点登录（管理员）----
 const sso = reactive({ enabled: false, active: false, configured: false, secret_set: false,
@@ -747,6 +815,8 @@ onMounted(async () => {
 .head-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .ml { margin-left: 6px; }
 .hint { font-size: 12px; margin-bottom: 12px; line-height: 1.6; }
+.merge-plan { font-size: 13px; line-height: 1.8; margin-bottom: 8px; }
+.merge-plan .danger { color: var(--el-color-danger); }
 .add-row.no-mb { margin-bottom: 0; width: 100%; }
 .sso-hint { margin-top: 18px; padding-top: 14px; border-top: 1px solid #1c2740; font-size: 12px; color: #8a94a6; line-height: 1.8; }
 .sso-hint code { display: block; margin-bottom: 6px; color: #e6edf7; word-break: break-all; }

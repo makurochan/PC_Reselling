@@ -75,11 +75,17 @@
               </small>
             </div>
           </template>
+          <!-- 日元按「万 + 千」分两格输：二手价大多是几万几千，省得数零。千那格空着就只按万算 -->
           <div class="amt">
             <span class="amt-cur">JPY</span>
-            <el-input-number v-model="calcJpy" :min="0" :precision="0" :controls="false" inputmode="numeric"
-              placeholder="0" class="amt-input" @input="onCalc('jpy', $event)" />
+            <el-input-number v-model="calcWan" :min="0" :controls="false" inputmode="decimal"
+              placeholder="0" class="amt-input" @input="onJpyPart('wan', $event)" />
+            <span class="amt-unit">{{ t('fx.unitWan') }}</span>
+            <el-input-number v-model="calcQian" :min="0" :controls="false" inputmode="decimal"
+              placeholder="0" class="amt-input amt-input--qian" @input="onJpyPart('qian', $event)" />
+            <span class="amt-unit">{{ t('fx.unitQian') }}</span>
           </div>
+          <div class="amt-total pcr-mono">{{ calcJpy == null ? '' : jpy(calcJpy) }}</div>
           <div class="amt-rate">
             <span class="amt-rate-pill pcr-mono">
               <el-icon><Sort /></el-icon>
@@ -89,7 +95,7 @@
           <div class="amt">
             <span class="amt-cur amt-cur--cny">CNY</span>
             <el-input-number v-model="calcCny" :min="0" :precision="2" :controls="false" inputmode="decimal"
-              placeholder="0" class="amt-input" @input="onCalc('cny', $event)" />
+              placeholder="0" class="amt-input" @input="onCny" />
           </div>
 
           <!-- 常用金额速查：看一眼就知道几个整数价位折多少，点一行把它填进上面的日元框 -->
@@ -438,16 +444,43 @@ async function removeKey(row) {
 // rate 一律是最新的今日汇率（today），不给选日期也不给手改。
 // 记住最后改的是哪一边：汇率刷新时从那一边重算另一边，否则输进去的数会被反算回来、
 // 被取整吃掉零头（日元没有小数，人民币两位）。
+// 日元框拆成「万」「千」两格，calcJpy 是两格合起来的总数（换算、速查表高亮都认它）。
+// 两格都空才算没输；只填了万就按万算，千空着当 0。
+const calcWan = ref(null)
+const calcQian = ref(null)
 const calcJpy = ref(null)
 const calcCny = ref(null)
 let calcFrom = 'jpy'
 
+const filled = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v))
+
 // el-input-number 的 @input 在敲字时就触发（v-model 要等失焦），换算要跟着手走
-function onCalc(side, value) {
-  calcFrom = side
-  if (side === 'jpy') calcJpy.value = value
-  else calcCny.value = value
+function onJpyPart(part, value) {
+  calcFrom = 'jpy'
+  if (part === 'wan') calcWan.value = value
+  else calcQian.value = value
+  calcJpy.value = filled(calcWan.value) || filled(calcQian.value)
+    ? Math.round((Number(calcWan.value) || 0) * 10000 + (Number(calcQian.value) || 0) * 1000) : null
   recalc()
+}
+
+function onCny(value) {
+  calcFrom = 'cny'
+  calcCny.value = value
+  recalc()
+}
+
+// 反过来由人民币算出日元时，拆回两格：万取整数，零头全放进千（可以带小数，如 4.567 千）。
+// 不满一万时万那格留空，与「只填千」是同一个样子
+function splitJpy(value) {
+  if (value == null) {
+    calcWan.value = calcQian.value = null
+    return
+  }
+  const wan = Math.floor(value / 10000)
+  const rest = value - wan * 10000
+  calcWan.value = wan || !rest ? wan : null
+  calcQian.value = rest ? rest / 1000 : null
 }
 
 // 速查表的几个价位：二手显卡 / 部件常见的成交区间
@@ -458,18 +491,21 @@ const quickRows = computed(() => {
 })
 
 function pickQuick(value) {
-  onCalc('jpy', value)
+  calcFrom = 'jpy'
+  calcJpy.value = value
+  splitJpy(value)
+  recalc()
 }
 
 function recalc() {
   const rate = Number(today.value?.rate)
-  const valid = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v))
   if (calcFrom === 'jpy') {
-    calcCny.value = valid(calcJpy.value) && rate > 0
+    calcCny.value = filled(calcJpy.value) && rate > 0
       ? Math.round(Number(calcJpy.value) * rate / RATE_UNIT * 100) / 100 : null
   } else {
-    calcJpy.value = valid(calcCny.value) && rate > 0
+    calcJpy.value = filled(calcCny.value) && rate > 0
       ? Math.round(Number(calcCny.value) * RATE_UNIT / rate) : null
+    splitJpy(calcJpy.value)
   }
 }
 
@@ -644,7 +680,12 @@ onMounted(() => { loadAll(); loadQuotes(); loadKeys() })
   border-right: 1px solid var(--pcr-border);
 }
 .amt-cur--cny { color: #4ade80; background: rgba(74, 222, 128, 0.08); }
-.amt-input { flex: 1 1 auto; width: auto !important; }
+.amt-input { flex: 1 1 auto; width: auto !important; min-width: 0; }
+/* 万 / 千 两格之间一条竖线隔开，单位字跟在各自的数后面 */
+.amt-input--qian { border-left: 1px solid var(--pcr-border); }
+.amt-unit { flex: none; padding-right: 12px; font-size: 14px; color: var(--pcr-text-dim); }
+.amt-input + .amt-unit { margin-left: -8px; }
+.amt-total { min-height: 18px; margin-top: 4px; text-align: right; font-size: 12px; color: #f5a623; }
 .amt-input :deep(.el-input__wrapper) { box-shadow: none !important; background: transparent; padding: 0 14px; }
 .amt-input :deep(.el-input__inner) {
   height: 48px;

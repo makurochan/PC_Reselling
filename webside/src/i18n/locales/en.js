@@ -578,6 +578,8 @@ export default {
     rangeDays: '{n}d',
     calc: 'Converter',
     calcQuick: 'Quick amounts',
+    unitWan: '×10k',
+    unitQian: '×1k',
     stale: '(carried from {date})',
     schedule: 'Fetch BOC rates hourly',
     scheduleHint: 'BOC does not publish past rates, so a missed hour is gone for good. Every fetched row is kept permanently.',
@@ -636,7 +638,18 @@ export default {
     revoked: 'Signed out everywhere',
     removeConfirm: 'Delete user {name}? Their Portal binding goes too. Users who still own items or funds cannot be deleted — disable them instead.',
     usernameRequired: 'Username is required',
-    createHint: 'Users are also the item owners and pool contributors; an account without a password works as a name-only entry. If the username matches a Portal username, that person is bound to this account on their first Portal sign-in.'
+    createHint: 'Users are also the item owners and pool contributors; an account without a password works as a name-only entry. If the username matches a Portal username, that person is bound to this account on their first Portal sign-in.',
+    merge: 'Merge',
+    mergeFrom: 'User',
+    mergeWith: 'Merge with',
+    mergeWithHint: 'Pick the other user',
+    mergeNoTarget: 'No user to merge with (two Portal users cannot be merged)',
+    mergeKeep: 'Kept',
+    mergeDrop: 'Deleted',
+    mergeHint: 'With two regular users the one you pick is kept; if one of them is bound to the Portal, the Portal user is kept; two Portal users cannot be merged. All cards, machines, parts, injections and draws of the deleted user move to the kept user, and their pools become one and are recalculated. The kept user\'s username, password, display name and role stay as they are. This cannot be undone.',
+    mergeConfirm: 'Keep {keep} and delete {drop}? This cannot be undone.',
+    merged: 'Merged into {keep}: moved {moved}',
+    mergedEmpty: 'Merged into {keep} (the deleted user owned no items or funds)'
   },
   sso: {
     title: 'Portal single sign-on',

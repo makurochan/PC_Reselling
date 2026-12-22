@@ -578,6 +578,8 @@ export default {
     rangeDays: '近 {n} 天',
     calc: '汇率计算器',
     calcQuick: '常用金额',
+    unitWan: '万',
+    unitQian: '千',
     stale: '（回退自 {date}）',
     schedule: '每小时获取中行牌价',
     scheduleHint: '中行不公开历史牌价，错过就拿不到了；抓到的整行永久保存',
@@ -636,7 +638,18 @@ export default {
     revoked: '已强制下线',
     removeConfirm: '删除用户 {name}？他的门户绑定一并删除。名下还有货或资金的人删不掉，不再使用请停用。',
     usernameRequired: '请填写用户名',
-    createHint: '用户就是货的归属人与资金池的出资人。不设密码也可以，只当名单用；用户名与门户用户名一致时，这个人第一次从门户登录会自动绑到这个账号上。'
+    createHint: '用户就是货的归属人与资金池的出资人。不设密码也可以，只当名单用；用户名与门户用户名一致时，这个人第一次从门户登录会自动绑到这个账号上。',
+    merge: '合并',
+    mergeFrom: '用户',
+    mergeWith: '与之合并',
+    mergeWithHint: '选择另一个用户',
+    mergeNoTarget: '没有可合并的用户（门户用户之间不能合并）',
+    mergeKeep: '合并后保留',
+    mergeDrop: '将被删除',
+    mergeHint: '两个都是普通用户时保留你选的那个；其中一个绑了门户时保留门户用户；两个门户用户之间不能合并。被删除用户名下的显卡、整机、部件、注资、扣款全部改挂到保留的用户上，资金池合成一个并重新计算。保留用户的用户名、密码、显示名和权限不变。此操作不可撤销。',
+    mergeConfirm: '合并后保留 {keep}，删除 {drop}？此操作不可撤销。',
+    merged: '已合并到 {keep}：转移了 {moved}',
+    mergedEmpty: '已合并到 {keep}（被删除的用户名下没有货或资金）'
   },
   sso: {
     title: '门户单点登录',
