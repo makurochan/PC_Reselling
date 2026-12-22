@@ -579,7 +579,7 @@ export default {
     calc: '為替計算機',
     calcQuick: 'よく使う金額',
     unitWan: '万',
-    unitQian: '千',
+    unitYen: '円',
     stale: '（{date} から引き継ぎ）',
     schedule: '中国銀行レートを毎時取得',
     scheduleHint: '中国銀行は過去のレートを公開していないため、取り逃すと二度と取得できません。取得した行は永久保存します',

@@ -75,15 +75,16 @@
               </small>
             </div>
           </template>
-          <!-- 日元按「万 + 千」分两格输：二手价大多是几万几千，省得数零。千那格空着就只按万算 -->
+          <!-- 日元按「万 + 零头」分两格输，照着「117万1500」的念法填：前一格是万，后一格是万以下的
+               日元原数（不再乘一千）。零头那格空着就只按万算 -->
           <div class="amt">
             <span class="amt-cur">JPY</span>
             <el-input-number v-model="calcWan" :min="0" :controls="false" inputmode="decimal"
               placeholder="0" class="amt-input" @input="onJpyPart('wan', $event)" />
             <span class="amt-unit">{{ t('fx.unitWan') }}</span>
-            <el-input-number v-model="calcQian" :min="0" :controls="false" inputmode="decimal"
-              placeholder="0" class="amt-input amt-input--qian" @input="onJpyPart('qian', $event)" />
-            <span class="amt-unit">{{ t('fx.unitQian') }}</span>
+            <el-input-number v-model="calcRest" :min="0" :precision="0" :controls="false" inputmode="numeric"
+              placeholder="0" class="amt-input amt-input--rest" @input="onJpyPart('rest', $event)" />
+            <span class="amt-unit">{{ t('fx.unitYen') }}</span>
           </div>
           <div class="amt-total pcr-mono">{{ calcJpy == null ? '' : jpy(calcJpy) }}</div>
           <div class="amt-rate">
@@ -445,10 +446,11 @@ async function removeKey(row) {
 // rate 一律是最新的今日汇率（today），不给选日期也不给手改。
 // 记住最后改的是哪一边：汇率刷新时从那一边重算另一边，否则输进去的数会被反算回来、
 // 被取整吃掉零头（日元没有小数，人民币两位）。
-// 日元框拆成「万」「千」两格，calcJpy 是两格合起来的总数（换算、速查表高亮都认它）。
-// 两格都空才算没输；只填了万就按万算，千空着当 0。
+// 日元框拆成「万」「零头」两格，calcJpy 是两格合起来的总数（换算、速查表高亮都认它）。
+// 零头是万以下的日元原数，直接加、不乘一千（117 万 + 1500 = 1,171,500）。
+// 两格都空才算没输；只填了万就按万算，零头空着当 0。
 const calcWan = ref(null)
-const calcQian = ref(null)
+const calcRest = ref(null)
 const calcJpy = ref(null)
 const calcCny = ref(null)
 let calcFrom = 'jpy'
@@ -459,9 +461,9 @@ const filled = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN
 function onJpyPart(part, value) {
   calcFrom = 'jpy'
   if (part === 'wan') calcWan.value = value
-  else calcQian.value = value
-  calcJpy.value = filled(calcWan.value) || filled(calcQian.value)
-    ? Math.round((Number(calcWan.value) || 0) * 10000 + (Number(calcQian.value) || 0) * 1000) : null
+  else calcRest.value = value
+  calcJpy.value = filled(calcWan.value) || filled(calcRest.value)
+    ? Math.round((Number(calcWan.value) || 0) * 10000 + (Number(calcRest.value) || 0)) : null
   recalc()
 }
 
@@ -471,17 +473,17 @@ function onCny(value) {
   recalc()
 }
 
-// 反过来由人民币算出日元时，拆回两格：万取整数，零头全放进千（可以带小数，如 4.567 千）。
-// 不满一万时万那格留空，与「只填千」是同一个样子
+// 反过来由人民币算出日元时，拆回两格：万取整数，万以下的放进零头。
+// 不满一万时万那格留空，与「只填零头」是同一个样子
 function splitJpy(value) {
   if (value == null) {
-    calcWan.value = calcQian.value = null
+    calcWan.value = calcRest.value = null
     return
   }
   const wan = Math.floor(value / 10000)
   const rest = value - wan * 10000
   calcWan.value = wan || !rest ? wan : null
-  calcQian.value = rest ? rest / 1000 : null
+  calcRest.value = rest || null
 }
 
 // 速查表的几个价位：二手显卡 / 部件常见的成交区间
@@ -715,8 +717,8 @@ onMounted(() => { loadAll(); loadQuotes(); loadKeys() })
 }
 .amt-cur--cny { color: #4ade80; background: rgba(74, 222, 128, 0.08); }
 .amt-input { flex: 1 1 auto; width: auto !important; min-width: 0; }
-/* 万 / 千 两格之间一条竖线隔开，单位字跟在各自的数后面 */
-.amt-input--qian { border-left: 1px solid var(--pcr-border); }
+/* 万 / 零头 两格之间一条竖线隔开，单位字跟在各自的数后面 */
+.amt-input--rest { border-left: 1px solid var(--pcr-border); }
 .amt-unit { flex: none; padding-right: 12px; font-size: 14px; color: var(--pcr-text-dim); }
 .amt-input + .amt-unit { margin-left: -8px; }
 .amt-total { min-height: 18px; margin-top: 4px; text-align: right; font-size: 12px; color: #f5a623; }

@@ -579,7 +579,7 @@ export default {
     calc: '汇率计算器',
     calcQuick: '常用金额',
     unitWan: '万',
-    unitQian: '千',
+    unitYen: '円',
     stale: '（回退自 {date}）',
     schedule: '每小时获取中行牌价',
     scheduleHint: '中行不公开历史牌价，错过就拿不到了；抓到的整行永久保存',

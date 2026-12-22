@@ -579,7 +579,7 @@ export default {
     calc: 'Converter',
     calcQuick: 'Quick amounts',
     unitWan: '×10k',
-    unitQian: '×1k',
+    unitYen: 'yen',
     stale: '(carried from {date})',
     schedule: 'Fetch BOC rates hourly',
     scheduleHint: 'BOC does not publish past rates, so a missed hour is gone for good. Every fetched row is kept permanently.',
