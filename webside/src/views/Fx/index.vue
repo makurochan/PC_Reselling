@@ -55,12 +55,12 @@
             <!-- 线画的是库里存下的中行牌价、当前选中的那一列，标出来免得换了列还以为是同一条线 -->
             <div class="card-head">
               <span>{{ t('fx.trend') }}<small v-if="trendSource" class="pcr-dim head-note">{{ sourceLabel(trendSource) }}</small></span>
-              <el-radio-group v-model="trendDays" size="small" @change="loadTrend">
+              <el-radio-group v-model="trendDays" size="small">
                 <el-radio-button v-for="d in TREND_RANGES" :key="d" :value="d">{{ t('fx.rangeDays', { n: d }) }}</el-radio-button>
               </el-radio-group>
             </div>
           </template>
-          <EChart v-if="trend.length" :option="trendOption" :height="isMobile ? '240px' : '340px'" />
+          <EChart v-if="trendAll.length" :option="trendOption" :height="isMobile ? '240px' : '340px'" />
           <el-empty v-else :description="t('common.noData')" :image-size="80" />
         </el-card>
 
@@ -296,7 +296,8 @@ watch(tab, (v) => router.replace({ query: { ...route.query, tab: v } }))
 
 const loading = ref(false)
 const today = ref(null)
-const trend = ref([])
+const trendAll = ref([])
+const trendLoadedAt = ref(Date.now())
 const trendSource = ref('')
 const config = ref({ source: '', auto_fetch: true, available: [], labels: {}, cached_count: 0, cached_range: null, schedule: { enabled: true } })
 
@@ -513,8 +514,35 @@ function recalc() {
 // EChart.vue 按需引入之后已经不挂那个主题了（理由见 utils/chartTheme.js 的开头）。
 // 少给一项的表现是深色卡片上出现一个白底提示框、或者一排几乎看不见的灰色刻度。
 // 走势图的区间，顶部那几格高 / 低 / 涨跌也按它算（就是图上这段线，不另外请求）
+//
+// 切换区间不重新请求、也不换 series 的数据：一次拉最长的那段（90 天）常驻，切换只改
+// 两根轴的范围，多出来的点由网格裁掉。echarts 的更新动画是按数据下标一一对应着挪点的，
+// 换成另一段长短不同的数据时第 i 个点会挪到另一个时刻的位置上去，过渡中整条线拧成麻花；
+// 数据不变时每个点只是跟着轴缩放滑过去，看起来就是平滑地拉近拉远。
 const TREND_RANGES = [7, 30, 90]
+const TREND_MAX_DAYS = Math.max(...TREND_RANGES)
+const DAY_MS = 86400000
 const trendDays = ref(7)
+// 按「拉数那一刻」往回数，与后端 quotes/trend 的 since 同一个算法
+const trendSince = computed(() => trendLoadedAt.value - trendDays.value * DAY_MS)
+const trend = computed(() => trendAll.value.filter((p) => p.ts >= trendSince.value))
+
+// y 轴范围也得自己算：轴上没有 min/max 时 echarts 按整个 series 定范围（包括裁掉的那部分），
+// 7 天的线会被 90 天的高低点压扁。按可见点取整到一个「好看」的步长，刻度落在整数位上
+function niceStep(raw) {
+  const exp = 10 ** Math.floor(Math.log10(raw))
+  const f = raw / exp
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp
+}
+const trendYAxis = computed(() => {
+  const rates = trend.value.map((p) => p.rate)
+  if (!rates.length) return {}
+  const lo = Math.min(...rates)
+  const hi = Math.max(...rates)
+  const step = niceStep((hi - lo || 0.001) / 4)
+  return { min: Math.floor(lo / step) * step, max: Math.ceil(hi / step) * step, interval: step }
+})
+
 const trendStats = computed(() => {
   const rates = trend.value.map((p) => p.rate)
   if (!rates.length) return null
@@ -528,9 +556,13 @@ const trendOption = computed(() => ({
   textStyle: { color: INK.primary },
   tooltip: { trigger: 'axis', ...tooltipStyle, valueFormatter: (v) => formatRate(v) },
   grid: { left: 4, right: 12, bottom: 4, top: 16, containLabel: true },
+  animationDurationUpdate: 600,
+  animationEasingUpdate: 'cubicInOut',
   // 一次发布一个点、间隔不均（夜里中行不更新），所以是时间轴而不是按日的类目轴
   xAxis: {
     type: 'time',
+    min: trendSince.value,
+    max: trendLoadedAt.value,
     axisLine: { lineStyle: { color: INK.axis } },
     // 刻度只写月-日：九十天都在一年左右之内，带上年份的十个字符在手机上一屏只放得下
     // 三四个刻度。提示框里仍是完整时间。
@@ -538,14 +570,14 @@ const trendOption = computed(() => ({
   },
   yAxis: {
     type: 'value',
-    scale: true,
+    ...trendYAxis.value,
     axisLine: { show: false },
     splitLine: { lineStyle: { color: INK.grid } },
     axisLabel: { color: INK.muted, fontSize: 11, formatter: (v) => v.toFixed(4) }
   },
   series: [{
     type: 'line', showSymbol: false,
-    data: trend.value.map((h) => [h.time, h.rate]),
+    data: trendAll.value.map((p) => [p.ts, p.rate]),
     itemStyle: { color: '#5b8cff' },
     lineStyle: { width: 2 },
     // 渐变用对象写法：echarts.graphic.LinearGradient 要整包引入 echarts 才拿得到
@@ -574,11 +606,13 @@ async function loadAll() {
   }
 }
 
-// 最近 trendDays 天的中行牌价。换了区间、换了牌价列、手动抓了一次之后都要重拉，线才跟得上
+// 最长区间的中行牌价，切换区间不重拉（理由见 TREND_RANGES 上面）。换了牌价列、手动抓了一次
+// 之后才重拉。时间是「YYYY-MM-DD HH:MM:SS」，换成 T 再解析：带空格的写法 Safari 解析不了
 async function loadTrend() {
   try {
-    const res = await fxApi.quoteTrend({ days: trendDays.value })
-    trend.value = res.items
+    const res = await fxApi.quoteTrend({ days: TREND_MAX_DAYS })
+    trendLoadedAt.value = Date.now()
+    trendAll.value = res.items.map((p) => ({ ts: new Date(p.time.replace(' ', 'T')).getTime(), rate: p.rate }))
     trendSource.value = res.source
   } catch { /* 拦截器已提示 */ }
 }
