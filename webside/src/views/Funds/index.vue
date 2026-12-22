@@ -377,6 +377,7 @@ import { fundsApi, fxApi } from '@/api'
 import { ElMessage } from '@/utils/notify'
 import { RATE_UNIT, cny, formatMoney, formatRate, inverseRate } from '@/utils/format'
 import { useMetaStore } from '@/stores/meta'
+import { useAuthStore } from '@/stores/auth'
 import OwnerSelect from '@/components/OwnerSelect.vue'
 import StatCard from '@/components/StatCard.vue'
 import { useIsCompact, useIsTouch } from '@/composables/useIsMobile'
@@ -393,12 +394,14 @@ const draws = ref([])
 // 按人汇总（派生自注资与分摊）。下拉里的候选是用户名单（meta.people，见 OwnerSelect）：
 // 一个刚建好还没注过资的人不在汇总里，却得能选到。
 const meta = useMetaStore()
+const auth = useAuthStore()
 const contributors = ref([])
 // 点「按出资人」里的一张卡，下面的注资批次与使用明细只看那个人的。null = 不筛。
 // 注意 null 和 '' 不是一回事：'' 是「未指定出资人」那一档，它也能被筛。
 // 按用户 id 分组而不是按名字：名字只是显示用的，改了名也还是同一个人。
 const contributorFilter = ref(null)
 const ckey = (id) => id ?? ''
+let filterDefaulted = false
 
 const jpy = (v) => formatMoney(v, 'JPY')
 const percent = (v) => (v == null ? '—' : (v * 100).toFixed(1) + '%')
@@ -475,7 +478,16 @@ function apply(data, warnings) {
   summary.value = data.summary || {}
   injections.value = data.injections || []
   draws.value = data.draws || []
-  contributors.value = data.contributors || []
+  // 登录的账号排在第一张：多半是来看自己的池子。其余保持后端给的顺序
+  const me = auth.user?.id ?? null
+  const list = data.contributors || []
+  contributors.value = list.filter((c) => me !== null && c.id === me).concat(list.filter((c) => me === null || c.id !== me))
+  // 进页面头一次拉到数据时默认只看自己的；之后（含手动点了「全部」）不再替人改筛选。
+  // 自己名下既没注资也没扣款时不在汇总里，就照旧显示全部
+  if (!filterDefaulted) {
+    filterDefaulted = true
+    if (me !== null && contributors.value.some((c) => c.id === me)) contributorFilter.value = ckey(me)
+  }
   // 选中的人在新数据里没了（比如他唯一一笔注资刚被删掉），筛选跟着撤掉，别留一张空表
   if (contributorFilter.value !== null && !contributors.value.some((c) => ckey(c.id) === contributorFilter.value)) {
     contributorFilter.value = null

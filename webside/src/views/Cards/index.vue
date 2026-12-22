@@ -789,8 +789,11 @@ async function fetchFacets() {
   } catch { /* 拦截器已提示；保留上一份选项 */ }
 }
 
+// 归属人默认是登录的账号：打开库存多半是看自己名下的货。「重置」回到的也是这个默认，
+// 要看所有人的就把归属人清空
+const myOwner = () => (auth.user?.id != null ? [String(auth.user.id)] : [])
 const blankFilters = () => ({
-  keyword: '', kind: null, status: [], brand: null, model: null, source_platform: null, owner: [],
+  keyword: '', kind: null, status: [], brand: null, model: null, source_platform: null, owner: myOwner(),
   stock: null, profit: null, pool: null, slots: null, costMin: null, costMax: null
 })
 const filters = reactive(blankFilters())
