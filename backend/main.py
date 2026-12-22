@@ -154,5 +154,4 @@ mount_spa(app)  # 必须最后挂：根路径兜底会吃掉其余未匹配路�
 if __name__ == "__main__":
     from src.server import run
 
-    # 传入 "main:app"：开启热重载时 uvicorn 需要这个导入串才能在改代码后重新加载。
-    run(app, import_string="main:app")
+    run(app)

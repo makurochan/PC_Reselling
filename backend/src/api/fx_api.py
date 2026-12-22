@@ -188,6 +188,27 @@ def quotes(
     }
 
 
+@router.get("/quotes/trend")
+def quotes_trend(days: int = Query(default=90, ge=1, le=3650)):
+    """汇率页的走势线：只读定时抓下来的中行牌价、取当前选中的那一列，逐次发布一个点。
+
+    不读 fx_rates：那里一天一个价、中行缺的日子还混着 ECB，画出来的线和「今日汇率」
+    不是同一个口径，换了牌价列也看不出差别。只读本地，不打网络。"""
+    column = QUOTE_COLUMNS.get(live_source())
+    if not column:
+        return {"source": live_source(), "items": []}
+    since = dt.datetime.now() - dt.timedelta(days=days)
+    rows = db.query(
+        f"SELECT published_at, {column} AS rate FROM fx_quotes "
+        f"WHERE source = %s AND published_at >= %s AND {column} IS NOT NULL ORDER BY published_at",
+        (QUOTE_SOURCE, since),
+    )
+    return {
+        "source": live_source(),
+        "items": [{"time": _iso(r["published_at"]), "rate": float(r["rate"])} for r in rows],
+    }
+
+
 @router.post("/quotes/fetch")
 def fetch_quote_now():
     """立即抓一次。抓完叫醒定时线程重新排期，下一次定时就从这次往后数一小时。"""

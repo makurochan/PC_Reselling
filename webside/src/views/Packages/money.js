@@ -18,5 +18,39 @@ export function plain(amount) {
   return Number(amount).toLocaleString(undefined, { maximumFractionDigits: 2 })
 }
 
+// 包裹发出去没有：填了快递单号就算。没发的在「已打包」标签页，发了的进回款对账，
+// 与后端 packages_api._package_stage 同一个口径
+export const isSent = (pkg) => Boolean(pkg.tracking_no)
+
+// 包裹里的卡按型号合并成「单价 × 数量」，与后端 paybacks_api._model_groups 同一个形状：
+// 同型号单价不一样时 unit_price 为 null、prices 列出各价，不取平均
+export function modelGroups(cards) {
+  const groups = new Map()
+  for (const c of cards || []) {
+    const key = (c.model || '').trim()
+    if (!groups.has(key)) groups.set(key, { model: key || null, qty: 0, values: [] })
+    const g = groups.get(key)
+    g.qty += 1
+    g.values.push(c.value ?? null)
+  }
+  return [...groups.values()].map((g) => {
+    const known = [...new Set(g.values.filter((v) => v != null))].sort((a, b) => a - b)
+    const uniform = known.length === 1 && !g.values.includes(null)
+    return {
+      model: g.model,
+      qty: g.qty,
+      unit_price: uniform ? known[0] : null,
+      prices: known,
+      missing: g.values.filter((v) => v == null).length
+    }
+  })
+}
+
+// 单价格子：同型号单价不一样时把几个价都列出来，不取平均；有卡连价都没有的打个问号
+export function unitText(g) {
+  const base = g.unit_price != null ? plain(g.unit_price) : g.prices.map(plain).join(' / ')
+  return (base || '') + (g.missing ? ' ?' : '')
+}
+
 // 卡号四位一组显示（库里存的是去掉空格的整串）
 export const groupCardNo = (no) => String(no || '').replace(/(.{4})(?=.)/g, '$1 ')

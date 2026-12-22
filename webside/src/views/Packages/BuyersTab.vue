@@ -2,9 +2,6 @@
   <!-- 买家：每个买家一本回款账。名下有包裹或回款的删不掉，不再往来的停用——
        包裹与回款弹窗的下拉里不再列出，历史照常显示（后端 api/paybacks_api.py） -->
   <div>
-    <div class="page-head">
-      <el-button type="primary" :icon="Plus" @click="openEditor()">{{ t('buyer.add') }}</el-button>
-    </div>
 
     <el-card shadow="never" class="table-card">
       <div v-if="isMobile" class="b-list">
@@ -82,7 +79,7 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
-import { Delete, EditPen, Plus } from '@element-plus/icons-vue'
+import { Delete, EditPen } from '@element-plus/icons-vue'
 import { paybacksApi } from '@/api'
 import { ElMessage } from '@/utils/notify'
 import { cny } from '@/utils/format'
@@ -143,10 +140,11 @@ async function remove(row) {
     emit('changed')
   } catch { /* 拦截器已提示 */ }
 }
+// 「新增」按钮在页面那一层的标签条上（index.vue），经 ref 调这里
+defineExpose({ openEditor })
 </script>
 
 <style scoped>
-.page-head { display: flex; justify-content: flex-end; margin-bottom: 12px; }
 .table-card :deep(.el-table__row.is-off) { opacity: 0.55; }
 .footer { display: flex; align-items: center; gap: 8px; }
 .footer .el-button { margin-left: 0; }
@@ -164,7 +162,6 @@ async function remove(row) {
 .b-line { font-size: 12px; overflow-wrap: anywhere; }
 
 @media (max-width: 768px) {
-  .page-head .el-button { width: 100%; }
   .table-card :deep(.el-card__body) { padding: 8px; }
 }
 </style>

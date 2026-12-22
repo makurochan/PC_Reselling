@@ -112,12 +112,17 @@ export const mediaApi = {
 
 export const fxApi = {
   rate: (params) => http.get('/fx/rate', { params }),
-  history: (params) => http.get('/fx/history', { params }),
-  refresh: (params) => http.post('/fx/refresh', null, { params }),
   getConfig: () => http.get('/fx/config'),
   setConfig: (params) => http.put('/fx/config', null, { params }),
   quotes: (params) => http.get('/fx/quotes', { params }),
-  fetchQuote: () => http.post('/fx/quotes/fetch')
+  quoteTrend: (params) => http.get('/fx/quotes/trend', { params }),
+  fetchQuote: () => http.post('/fx/quotes/fetch'),
+  // 对外接口的密钥，一个调用方系统一把（仅管理员）
+  openKeys: () => http.get('/open-keys'),
+  createOpenKey: (data) => http.post('/open-keys', data),
+  updateOpenKey: (id, data) => http.put(`/open-keys/${id}`, data),
+  resetOpenKey: (id) => http.post(`/open-keys/${id}/reset`),
+  deleteOpenKey: (id) => http.delete(`/open-keys/${id}`)
 }
 
 // 资金池：注资、扣款与 FIFO 分摊。写操作的响应里直接带回重算后的总账与两张明细表，
@@ -148,7 +153,7 @@ export const swapsApi = {
 // 回款只是包裹上的标记，不改卡的状态
 export const packagesApi = {
   list: () => http.get('/packages'),
-  // 新建弹窗预填的编号，仅供展示；提交时 package_no 留空则后端现编一个
+  // 新建弹窗显示的编号，仅供预览；编号由后端在建包裹时编，请求体里不带
   nextNo: () => http.get('/packages/next-no'),
   // { all: true } 连已打款的卡也列出来（补录老包裹用）
   candidates: (params) => http.get('/packages/candidates', { params }),

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """回款对账：买家、收款银行卡、回款流水，以及按买家滚出来的欠款余额。
 
-**一个买家一本账**：寄给他的包裹是应收（金额 = 包裹价值），他打回来的钱是回款，
+**一个买家一本账**：寄给他的包裹是应收（金额 = 包裹价值）——只算已经发出的（填了快递单号），
+还没发的包裹只在「已打包」标签页里，不进账；他打回来的钱是回款，
 「累计应收 − 累计回款」就是他还欠着的。原来手记的表格就是这么记的——一行一个快递单号、
 按型号写单价和数量，中间插一行「回款 25w」，再滚出剩余。这里把那张表按库里的数据现算出来，
 **余额不落库**：有第二个地方存着就一定会和流水对不上（同资金池按人汇总的理由）。
@@ -12,8 +13,9 @@
 连这个数都算不出来时，含它的累计应收与之后的余额都是 None（页面显示「—」），并报出缺几个：
 当 0 计入的话欠款会偏低，看着正常、实际少算了一个包裹的钱。
 
-**回款只记流水、算余额**，不碰包裹上的「已回款」标记，也不改卡的状态、不进资金池：
-一笔 25 万往往是好几个包裹混着结的，替它们改标记就成了猜。标记仍由人在包裹弹窗里点。
+**回款只记流水、算余额**，不改卡的状态、不进资金池：一笔 25 万往往是好几个包裹混着结的，
+替里面的卡改成已打款就成了猜。包裹本身也不记回款（``packages.paid_back`` 列只留不用），
+欠多少全看余额。
 
 **同一天里回款排在包裹前面**：照原来表格的习惯，当天先记「回款前欠多少、回了多少」，
 再记当天寄出的包裹。这只影响中间几行的余额怎么滚，最后的欠款一样。
@@ -332,8 +334,11 @@ def _model_groups(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 @router.get("/ledger")
 def ledger():
     """每个买家的汇总 + 全部流水（新的在前，行上带按各自买家滚出来的余额）。
-    量不大（一个包裹一行），一次全给，切买家在前端做。"""
-    pkg_rows = db.query("SELECT * FROM packages")
+    量不大（一个包裹一行），一次全给，切买家在前端做。
+    只算已经发出的包裹（口径同里面货的状态，packages_api._package_stage）：还在手上的包裹
+    随时可能加卡减卡，记成应收就是让人对着一个还会变的数要钱。"""
+    pkg_rows = [r for r in db.query("SELECT * FROM packages")
+                if packages_api._package_stage(r.get("tracking_no")) != "packed"]
     card_map = packages_api._load_cards([int(r["id"]) for r in pkg_rows])
     pay_rows = db.query("SELECT * FROM paybacks")
     bank_labels = {int(r["id"]): _bank_card_label(r) for r in db.query("SELECT * FROM bank_cards")}
@@ -354,7 +359,6 @@ def ledger():
             "tracking_no": r.get("tracking_no"),
             "contents": r.get("contents"),
             "note": r.get("note"),
-            "paid_back": bool(r.get("paid_back")),
             "card_count": len(items),
             "models": _model_groups(items),
             "amount": amount,

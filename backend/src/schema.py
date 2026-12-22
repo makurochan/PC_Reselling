@@ -22,8 +22,9 @@ log = logging.getLogger(__name__)
 
 # ── 枚举取值（后端唯一事实来源，前端通过 /options 端点拿）────────────────── #
 
-# 状态是**一条单线**：已购入 → 测试通过 / 测试不通过 → 回国中 → 已寄出 → 已打款。
-# 「已寄出」是发给中国买家了（算卖出），「已打款」是买家付了钱，走到这里这笔生意才算完。
+# 状态是**一条单线**：已购入 → 测试通过 / 测试不通过 → 回国中 → 已打包 → 已寄出 → 已打款。
+# 「已打包」是装进了给买家的包裹、还没交给快递（算卖出，见 api/packages_api.py），
+# 「已寄出」是发给中国买家了，「已打款」是买家付了钱，走到这里这笔生意才算完。
 # 「测试不通过」是分叉终点，通常不会再往后走（卡有问题，退货或另行处理）。
 #
 # 「已打款」**不填售价也算处理完了**（cards.is_settled）：原来的「自用」并进了这里——
@@ -36,6 +37,7 @@ CARD_STATUSES: List[str] = [
     "test_passed",    # 测试通过
     "test_failed",    # 测试不通过
     "returning",      # 回国中
+    "packed",         # 已打包（装进了给买家的包裹）
     "shipped",        # 已寄出（发给买家）
     "paid",           # 已打款（买家）
 ]
@@ -832,7 +834,7 @@ _TABLES: List[Tuple[str, str]] = [
             -- 显卡挂在 package_cards 上（能点进详情、删卡时自动摘掉）；库里没有的
             -- 东西（线材、转接头、赠品）写在这里
             contents    VARCHAR(1000) NULL COMMENT '显卡之外的内容物品，自由文本',
-            paid_back   TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = 这个包裹的货款已回款',
+            paid_back   TINYINT(1) NOT NULL DEFAULT 0 COMMENT '已停用：包裹不再记回款，欠款看回款对账的余额',
             note        VARCHAR(500) NULL,
             created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -853,6 +855,7 @@ _TABLES: List[Tuple[str, str]] = [
             id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
             package_id  INT UNSIGNED NOT NULL,
             card_id     INT UNSIGNED NOT NULL,
+            prev_status VARCHAR(24) NULL COMMENT '装箱前的状态，移出包裹时退回去',
             sort_order  INT NOT NULL DEFAULT 0,
             PRIMARY KEY (id),
             UNIQUE KEY uk_package_cards (package_id, card_id),
@@ -863,6 +866,28 @@ _TABLES: List[Tuple[str, str]] = [
                 REFERENCES cards (id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           COMMENT='包裹里装了哪几张显卡。删卡时连带摘掉，包裹本身留着'
+        """,
+    ),
+    (
+        "package_parts",
+        """
+        CREATE TABLE IF NOT EXISTS package_parts (
+            id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            package_id  INT UNSIGNED NOT NULL,
+            -- 只收显卡部件（拆机卖的卡与单卡一样要寄）。部件行 id 是稳定的
+            -- （devices_api._write_parts 按 id 增量写），所以能挂关联
+            part_id     INT UNSIGNED NOT NULL,
+            prev_status VARCHAR(24) NULL COMMENT '装箱前的状态，移出包裹时退回去',
+            sort_order  INT NOT NULL DEFAULT 0,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_package_parts (package_id, part_id),
+            KEY idx_package_parts_part (part_id),
+            CONSTRAINT fk_package_parts_package FOREIGN KEY (package_id)
+                REFERENCES packages (id) ON DELETE CASCADE,
+            CONSTRAINT fk_package_parts_part FOREIGN KEY (part_id)
+                REFERENCES device_parts (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='包裹里装了整机里的哪几张显卡部件。删部件 / 整机时连带摘掉，包裹本身留着'
         """,
     ),
     (
@@ -905,6 +930,37 @@ _TABLES: List[Tuple[str, str]] = [
             CONSTRAINT fk_paybacks_bank_card FOREIGN KEY (bank_card_id) REFERENCES bank_cards (id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           COMMENT='回款流水：买家一笔一笔打回来的钱。只记流水算余额，不改包裹与卡的状态，见 api/paybacks_api.py'
+        """,
+    ),
+    (
+        "open_api_keys",
+        """
+        CREATE TABLE IF NOT EXISTS open_api_keys (
+            id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            name           VARCHAR(64) NOT NULL COMMENT '调用方系统的名字，调用统计按它区分',
+            api_key        CHAR(36) NOT NULL COMMENT 'UUID，调用时放在 X-API-Key 头或 ?key=',
+            is_active      TINYINT(1) NOT NULL DEFAULT 1,
+            last_called_at DATETIME NULL,
+            created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_open_api_keys_name (name),
+            UNIQUE KEY uk_open_api_keys_key (api_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='对外接口的密钥，一个调用方系统一把，见 api/open_api.py'
+        """,
+    ),
+    (
+        "open_api_calls",
+        """
+        CREATE TABLE IF NOT EXISTS open_api_calls (
+            key_id    INT UNSIGNED NOT NULL,
+            call_date DATE NOT NULL,
+            calls     INT UNSIGNED NOT NULL DEFAULT 0,
+            PRIMARY KEY (key_id, call_date),
+            CONSTRAINT fk_open_api_calls_key FOREIGN KEY (key_id) REFERENCES open_api_keys (id)
+                ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='对外接口按天的调用计数，一个密钥一天一行'
         """,
     ),
 ]
@@ -969,6 +1025,9 @@ _MIGRATIONS: List[Tuple[str, str, str]] = [
     ("packages", "value_cny", "value_cny DECIMAL(14,2) NULL AFTER pack_date"),
     # 包裹寄给哪个买家（回款对账按买家分账）。外键由 _migrate_package_buyer_fk 补
     ("packages", "buyer_id", "buyer_id INT UNSIGNED NULL AFTER package_no"),
+    # 装箱前的状态：装进包裹会把卡推到已寄出 / 已打款，移出时要能退回去（见 api/packages_api.py）
+    ("package_cards", "prev_status", "prev_status VARCHAR(24) NULL AFTER card_id"),
+    ("package_parts", "prev_status", "prev_status VARCHAR(24) NULL AFTER part_id"),
 ]
 
 
@@ -1368,6 +1427,20 @@ def _sync_sale_returns() -> None:
         log.warning("同步出售回流失败：%s", exc)
 
 
+def _sync_package_statuses() -> None:
+    """包裹里货的状态按包裹当前的单号 / 回款对一遍（规则见 api/packages_api.py）。
+    幂等、每次启动都跑，理由同 _sync_sale_returns。"""
+    try:
+        # 在函数里 import：api 层依赖 schema，反过来顶层 import 就成环了
+        from src.api import packages_api
+
+        changed = packages_api.resync_statuses()
+        if changed:
+            log.info("按包裹同步货的状态：%d 件", changed)
+    except Exception as exc:  # noqa: BLE001  同步失败不该拖垮启动
+        log.warning("按包裹同步货的状态失败：%s", exc)
+
+
 def _migrate_shares_to_owner() -> None:
     if settings_store.get(_SHARES_TO_OWNER_KEY):
         return
@@ -1579,6 +1652,7 @@ def init() -> None:
     _migrate_owner_to_users()
     _migrate_simplified_statuses()
     _sync_sale_returns()
+    _sync_package_statuses()
     _seed()
 
 

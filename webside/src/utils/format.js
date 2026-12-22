@@ -7,13 +7,14 @@
 // 取值的两条规则，加状态时照着挑：
 //   1. 红与绿是语义色，只有「测试不通过」和「已打款」能用——列表里扫一眼就分得出
 //      「出事的」和「钱到手的」，别的状态染了绿就没这个效果了。
-//   2. 「等人动手」的用暖色（已寄出橙：等买家打款），「只是在路上」的用冷色
+//   2. 「等人动手」的用暖色（已打包金：等交快递；已寄出橙：等买家打款），「只是在路上」的用冷色
 //      （测试通过蓝 / 回国中紫）。
 export const STATUS_COLOR = {
   purchased: '#5a6a88',
   test_passed: '#3987e5',
   test_failed: '#d03b3b',
   returning: '#7c5cff',
+  packed: '#c9a227',
   shipped: '#d95926',
   paid: '#008300'
 }
@@ -23,7 +24,7 @@ export const STATUS_COLOR = {
 export const DONE_STATUSES = new Set(['paid'])
 
 // 走到这些状态说明货已经出手了。与后端 cards.SOLD_STATUSES 一致
-export const SOLD_STATUSES = new Set(['shipped', 'paid'])
+export const SOLD_STATUSES = new Set(['packed', 'shipped', 'paid'])
 
 export function statusColor(status) {
   return STATUS_COLOR[status] || STATUS_COLOR.purchased
@@ -56,7 +57,7 @@ export function partTypeColor(type) {
 
 // 状态在流程里的先后，用于按流程排序而不是字母序
 export const STATUS_ORDER = [
-  'purchased', 'test_passed', 'test_failed', 'returning', 'shipped', 'paid'
+  'purchased', 'test_passed', 'test_failed', 'returning', 'packed', 'shipped', 'paid'
 ]
 
 // 今天的日期（YYYY-MM-DD），按**本地**时区。别用 toISOString().slice(0, 10)：那是 UTC，

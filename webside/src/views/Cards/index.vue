@@ -97,7 +97,7 @@
                没设归属人、也就没走资金池的那些。 -->
           <el-select v-model="filters.owner" multiple collapse-tags clearable
             :placeholder="t('owner.label')" class="f-owner" @change="reload">
-            <el-option v-for="o in facetOptions('owner', filters.owner)" :key="o.value"
+            <el-option v-for="o in ownerOptions" :key="o.value"
               :label="ownerLabel(o.value)" :value="o.value">
               <FacetLabel :label="ownerLabel(o.value)" :count="o.count" />
             </el-option>
@@ -413,7 +413,7 @@
         <el-table-column :label="t('inv.name')" min-width="190">
           <template #default="{ row }">
             <div class="model-cell">
-              <span class="model-name">{{ nameOf(row) }}</span>
+              <span class="model-name" :title="nameOf(row)">{{ nameOf(row) }}</span>
               <span v-if="row.parent" class="pcr-dim sub">
                 {{ t('inv.partOf') }} <span class="pcr-mono">{{ row.parent.mgmt_no }}</span>
               </span>
@@ -686,6 +686,7 @@ import { ElMessage } from '@/utils/notify'
 import { useIsCompact, useIsMobile, useIsTouch } from '@/composables/useIsMobile'
 import { usePlatforms } from '@/composables/usePlatforms'
 import { useMetaStore } from '@/stores/meta'
+import { useAuthStore } from '@/stores/auth'
 import StatCard from '@/components/StatCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import StatusSelect from '@/components/StatusSelect.vue'
@@ -702,6 +703,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const meta = useMetaStore()
+const auth = useAuthStore()
 const { isMobile } = useIsMobile()
 const { isCompact } = useIsCompact()
 const { isTouch } = useIsTouch()
@@ -728,6 +730,14 @@ function facetOptions(key, selected) {
   const picked = (Array.isArray(selected) ? selected : [selected]).filter((v) => v && !have.has(v))
   return list.concat(picked.map((value) => ({ value, count: 0 })))
 }
+// 归属人里最常筛的是自己名下的货：登录账号顶到第一位，其余保持后端按名字排的顺序。
+// 自己名下一件都没有时后端不给这个选项，这里也不硬塞一个件数 0 的进来
+const ownerOptions = computed(() => {
+  const list = facetOptions('owner', filters.owner)
+  const me = String(auth.user?.id ?? '')
+  const mine = list.filter((o) => o.value === me)
+  return mine.concat(list.filter((o) => o.value !== me))
+})
 function facetValues(key, selected) {
   return facetOptions(key, selected).map((o) => o.value)
 }
@@ -1380,7 +1390,9 @@ onActivated(() => {
 }
 .cover img { width: 100%; height: 100%; object-fit: cover; }
 .cover-empty { color: #3a4a66; font-size: 18px; }
-.model-cell { display: flex; flex-direction: column; }
+/* 名称一行到底、放不下就省略：换行会把这一行撑高，整张表行高参差不齐。全名在 title 里 */
+.model-cell { display: flex; flex-direction: column; min-width: 0; }
+.model-cell > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-name { color: #e6edf7; }
 .sub { font-size: 12px; }
 .warn-icon { color: #f5a623; margin-left: 4px; vertical-align: middle; }

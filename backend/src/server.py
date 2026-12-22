@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
-from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI
@@ -22,10 +23,16 @@ from src import conf
 log = logging.getLogger(__name__)
 
 
+# 热重载时由监视进程设给工作子进程：子进程继承了 PC_RESELLING_RELOAD=1，不认这个就会再套一层监视。
+_RELOAD_WORKER_ENV = "PC_RESELLING_RELOAD_WORKER"
+
+
 def _reload_enabled() -> bool:
     # 热重载只在开发时开：设 PC_RESELLING_RELOAD=1（start.bat 会设）。打包成 exe 后
     # 冻结态不能用 reload（会重新 spawn 自身导致递归/找不到模块），所以冻结时强制关闭。
     if getattr(sys, "frozen", False):
+        return False
+    if os.environ.get(_RELOAD_WORKER_ENV):
         return False
     return (os.environ.get("PC_RESELLING_RELOAD") or "").strip().lower() in ("1", "true", "yes")
 
@@ -50,41 +57,80 @@ def _enable_windows_console_ansi() -> None:
         pass
 
 
-def run(app: FastAPI, import_string: Optional[str] = None) -> None:
-    """启动服务。
-
-    ``import_string``（如 ``"main:app"``）只在开启热重载时用得上——uvicorn 的 reload
-    必须拿一个「模块:变量」字符串才能在文件改动后重新导入应用；直接传 app 对象是没法
-    reload 的。不重载时就用传进来的 app 对象，省一次导入。
-    """
+def run(app: FastAPI) -> None:
+    """启动服务。开了热重载时本进程只负责盯文件，服务由它拉起的工作子进程来跑。"""
     _enable_windows_console_ansi()
     cfg = conf.server_config()
-    reload = _reload_enabled() and bool(import_string)
 
-    common = dict(
-        host=cfg["host"],
-        port=cfg["port"],
-        log_level="info",
-        # 前置 nginx 时要让后端认得 X-Forwarded-Proto / X-Forwarded-For，
-        # 否则日志里的客户端 IP 全是 127.0.0.1。
-        proxy_headers=True,
-        forwarded_allow_ips="127.0.0.1",
+    if _reload_enabled():
+        log.info("后端启动（热重载已开启）：http://%s:%s", cfg["host"], cfg["port"])
+        _supervise_reload()
+        return
+
+    log.info("后端启动：http://%s:%s", cfg["host"], cfg["port"])
+    _serve(
+        app,
+        dict(
+            host=cfg["host"],
+            port=cfg["port"],
+            log_level="info",
+            # 前置 nginx 时要让后端认得 X-Forwarded-Proto / X-Forwarded-For，
+            # 否则日志里的客户端 IP 全是 127.0.0.1。
+            proxy_headers=True,
+            forwarded_allow_ips="127.0.0.1",
+        ),
     )
 
-    if reload:
-        log.info("后端启动（热重载已开启）：http://%s:%s", cfg["host"], cfg["port"])
-        # 只监视 backend 目录下的 .py，改前端不触发后端重启（前端有 Vite 自己的 HMR）。
-        from src.app_paths import backend_root
 
-        uvicorn.run(
-            import_string,
-            reload=True,
-            reload_dirs=[str(backend_root())],
-            **common,
-        )
-    else:
-        log.info("后端启动：http://%s:%s", cfg["host"], cfg["port"])
-        _serve(app, common)
+def _supervise_reload() -> None:
+    """热重载：盯着 backend 下的 .py，一有改动就停掉工作子进程、重新拉一个。
+
+    不用 uvicorn 自带的 reload：它在 Windows 上靠 ``os.kill(pid, CTRL_C_EVENT)`` 停旧进程，
+    而 Ctrl+C 事件没法只发给一个进程，同一个控制台里的全都会收到。start.bat 让前后端共用
+    一个控制台，于是每改一次后端，Vite 跟着被 Ctrl+C 掉，cmd 还弹「终止批处理操作吗(Y/N)?」。
+
+    这里把子进程放进它自己的进程组（CREATE_NEW_PROCESS_GROUP），停它用 CTRL_BREAK_EVENT——
+    这个事件能只发给一个进程组，uvicorn 也把 SIGBREAK 当停机信号，照样走优雅停机。
+    代价是子进程不再响应控制台的 Ctrl+C，所以手动 Ctrl+C 时由这里负责把它停掉。
+
+    子进程启动失败（比如改出了语法错误）时这里不退，等下一次改动再拉，跟 uvicorn 的行为一致。
+    """
+    from watchfiles import PythonFilter, watch
+
+    from src.app_paths import backend_root
+
+    root = str(backend_root())
+    # orig_argv 连解释器参数（-X utf8 之类）一起带上，子进程与手敲的启动命令完全一致。
+    cmd = [sys.executable, *sys.orig_argv[1:]]
+    env = dict(os.environ, **{_RELOAD_WORKER_ENV: "1"})
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+
+    def _spawn() -> subprocess.Popen:
+        return subprocess.Popen(cmd, env=env, creationflags=flags)
+
+    worker = _spawn()
+    try:
+        for changes in watch(root, watch_filter=PythonFilter()):
+            names = sorted({os.path.relpath(path, root) for _, path in changes})
+            log.info("检测到改动，重启后端：%s", "、".join(names))
+            _stop_worker(worker)
+            worker = _spawn()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _stop_worker(worker)
+
+
+def _stop_worker(worker: subprocess.Popen) -> None:
+    if worker.poll() is not None:
+        return
+    worker.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGTERM)
+    try:
+        # 比 _serve 的 timeout_graceful_shutdown 多留几秒；真卡住了就硬杀，否则新进程绑不上端口。
+        worker.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        worker.kill()
+        worker.wait()
 
 
 def _serve(app: FastAPI, options: dict) -> None:

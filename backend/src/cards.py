@@ -39,7 +39,7 @@ _CENT = Decimal("0.01")
 _RATE_UNIT = Decimal(str(RATE_UNIT))
 
 # 走到这些状态说明卡已经出手了，出售侧金额才算数
-SOLD_STATUSES = {"shipped", "paid"}
+SOLD_STATUSES = {"packed", "shipped", "paid"}
 
 # 流程走完的状态：**不用填售价也算处理完了**——不在库、不标「未出售」，整机里这样的部件
 # 也不拦着整台结清。原来的「自用」并进了已打款，留着自己用的货就是售价空着的已打款。

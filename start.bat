@@ -113,5 +113,7 @@ popd
 
 echo.
 echo Stopping backend on port 9910 ...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":9910" ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
+rem With hot reload the listener is a worker; its parent (the file watcher) must go too,
+rem otherwise it lingers and respawns the backend on the next code change.
+powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 9910 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $w = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $_.OwningProcess); if ($w) { $s = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $w.ParentProcessId); if ($s -and $s.Name -eq 'python.exe') { Stop-Process -Id $s.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } }" >nul 2>&1
 endlocal

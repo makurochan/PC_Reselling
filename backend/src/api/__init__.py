@@ -17,6 +17,7 @@ from src.api import (
     inventory_api,
     fx_api,
     media_api,
+    open_api,
     options_api,
     packages_api,
     paybacks_api,
@@ -39,6 +40,8 @@ router.include_router(funds_api.router)
 router.include_router(swaps_api.router)
 router.include_router(packages_api.router)
 router.include_router(paybacks_api.router)
+router.include_router(open_api.router)
+router.include_router(open_api.keys_router)
 router.include_router(options_api.router)
 router.include_router(dashboard_api.router)
 router.include_router(system_api.router)

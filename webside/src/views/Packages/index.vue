@@ -12,16 +12,17 @@
           </template>
         </el-tab-pane>
       </el-tabs>
+      <!-- 每个标签页的主操作（新建那一下）都放在标签条最右边，不占页面里的一行；按哪个由 TAB_ACTIONS 决定 -->
+      <el-button v-if="tabAction" type="primary" :icon="Plus" class="tab-action" @click="tabAction.run()">
+        {{ t(tabAction.labelKey) }}
+      </el-button>
     </div>
 
     <LedgerTab v-if="tab === 'ledger'" v-model:buyer-key="buyerKey" :ledger="ledger"
-      @open-package="openPackageById" @open-payback="(e) => paybackEditor.open(e)"
-      @add-package="(id) => packageEditor.open(null, { buyer_id: id })"
-      @add-payback="(id) => paybackEditor.open(null, { buyer_id: id })" />
-    <PackagesTab v-else-if="tab === 'packages'" :packages="packages"
-      @open="(row) => packageEditor.open(row)" @add="packageEditor.open()" />
-    <BankCardsTab v-else-if="tab === 'bankCards'" :items="bankCards" @changed="onBankCardsChanged" />
-    <BuyersTab v-else-if="tab === 'buyers'" :items="buyers" :books="ledger.buyers" @changed="onBuyersChanged" />
+      @open-package="openPackageById" @open-payback="(e) => paybackEditor.open(e)" />
+    <PackagesTab v-else-if="tab === 'packages'" :packages="packages" @open="(row) => packageEditor.open(row)" />
+    <BankCardsTab v-else-if="tab === 'bankCards'" ref="bankCardsTab" :items="bankCards" @changed="onBankCardsChanged" />
+    <BuyersTab v-else-if="tab === 'buyers'" ref="buyersTab" :items="buyers" :books="ledger.buyers" @changed="onBuyersChanged" />
 
     <PackageEditor ref="packageEditor" :buyers="buyers" @saved="onPackageSaved" />
     <PaybackEditor ref="paybackEditor" :buyers="buyers" :bank-cards="bankCards" :books="ledger.buyers"
@@ -30,10 +31,10 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Box, CreditCard, Notebook, User } from '@element-plus/icons-vue'
+import { Box, CreditCard, Notebook, Plus, User } from '@element-plus/icons-vue'
 import { packagesApi, paybacksApi } from '@/api'
 import LedgerTab from './LedgerTab.vue'
 import PackagesTab from './PackagesTab.vue'
@@ -67,6 +68,17 @@ const buyerKey = ref('')
 
 const packageEditor = ref(null)
 const paybackEditor = ref(null)
+// 银行卡 / 买家的编辑弹窗在各自的标签页里，标签条上的「新增」经 ref 调它们暴露出来的 openEditor
+const bankCardsTab = ref(null)
+const buyersTab = ref(null)
+
+const TAB_ACTIONS = {
+  ledger: { labelKey: 'payback.add', run: () => addPayback() },
+  packages: { labelKey: 'package.add', run: () => packageEditor.value.open() },
+  bankCards: { labelKey: 'bankCard.add', run: () => bankCardsTab.value?.openEditor() },
+  buyers: { labelKey: 'buyer.add', run: () => buyersTab.value?.openEditor() }
+}
+const tabAction = computed(() => TAB_ACTIONS[tab.value])
 
 const loadPackages = async () => { packages.value = (await packagesApi.list()).items || [] }
 const loadLedger = async () => { ledger.value = await paybacksApi.ledger() }
@@ -80,6 +92,12 @@ async function reload(...loaders) {
   } finally {
     loading.value = false
   }
+}
+
+// 记一笔回款：正在只看某个买家的账时预选他（'none' 是未指定买家那本，同样不预选）
+function addPayback() {
+  const id = buyerKey.value && buyerKey.value !== 'none' ? Number(buyerKey.value) : null
+  paybackEditor.value.open(null, { buyer_id: id })
 }
 
 // 对账流水里的包裹行只带摘要，弹窗要整行（装了哪些卡），从包裹列表里找
@@ -105,7 +123,9 @@ onMounted(() => reload(loadPackages, loadLedger, loadBuyers, loadBankCards))
 </script>
 
 <style scoped>
-.tabs-row { margin-bottom: 12px; }
+.tabs-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.pk-tabs { flex: 1 1 auto; min-width: 0; }
+.tab-action { flex: none; }
 .pk-tabs :deep(.el-tabs__content) { display: none; }
 .pk-tabs :deep(.el-tabs__header) { margin-bottom: 0; }
 .pk-tabs :deep(.el-tabs__nav-wrap::after) { background-color: var(--pcr-border); }

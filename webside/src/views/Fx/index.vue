@@ -1,81 +1,202 @@
 <template>
   <div class="fx-page" v-loading="loading">
-    <el-row :gutter="16">
-      <el-col :xs="24" :md="8">
-        <el-card shadow="never" class="today-card">
-          <div class="today-label">{{ t('fx.today') }}</div>
-          <div class="today-rate pcr-mono" v-if="today">
-            {{ RATE_UNIT }} <span class="unit">{{ t('currency.JPY_short') }}</span> =
-            {{ formatRate(today.rate) }} <span class="unit">{{ t('currency.CNY_short') }}</span>
-          </div>
-          <div class="today-rate" v-else>—</div>
-          <div class="today-date pcr-dim" v-if="today">
-            {{ today.rate_date }} · {{ sourceLabel(today.source) }}
-            <span v-if="today.stale">{{ t('fx.stale', { date: today.rate_date }) }}</span>
-          </div>
-        </el-card>
+    <!-- 二级菜单：el-tabs 只当标签条用，内容在下面按 tab 自己渲染（同包裹回款 / 系统配置页）。
+         「外部接口」要管理员，普通用户这一项整个不出现 -->
+    <el-tabs v-model="tab" class="fx-tabs pcr-touch-tabs">
+      <el-tab-pane v-for="s in sections" :key="s.name" :name="s.name">
+        <template #label>
+          <span class="tab-label"><el-icon><component :is="s.icon" /></el-icon>{{ t(s.labelKey) }}</span>
+        </template>
+      </el-tab-pane>
+    </el-tabs>
 
-        <el-card shadow="never" class="query-card">
-          <template #header>{{ t('fx.query') }}</template>
-          <div class="query-row">
-            <el-date-picker v-model="queryDate" type="date" value-format="YYYY-MM-DD" :placeholder="t('fx.queryDate')" class="full"
-              :editable="!isTouch" @change="doQuery" />
+    <template v-if="tab === 'rate'">
+      <!-- 顶部一条：今日汇率是这一页最常看的数，单独放大；右边几格是走势图那段区间的
+           高 / 低 / 涨跌，跟着图的区间切换，不另外请求 -->
+      <div class="fx-hero">
+        <div class="hero-main">
+          <div class="hero-label">
+            {{ t('fx.today') }}
+            <span v-if="today" class="hero-source">{{ sourceLabel(today.source) }}</span>
           </div>
-          <div v-if="queryResult" class="query-result pcr-mono">
-            {{ formatRate(queryResult.rate) }}
-            <span class="pcr-dim">（{{ queryResult.rate_date }} · {{ sourceLabel(queryResult.source) }}<template v-if="queryResult.stale"> {{ t('fx.stale', { date: queryResult.rate_date }) }}</template>）</span>
+          <div class="hero-rate pcr-mono">
+            <b>{{ today ? formatRate(today.rate) : '—' }}</b>
+            <span class="hero-unit">{{ t('fx.perUnit', { unit: RATE_UNIT }) }}</span>
           </div>
-          <div v-else-if="queried" class="pcr-dim">{{ t('fx.noRate') }}</div>
-        </el-card>
-      </el-col>
+          <div v-if="today" class="hero-sub pcr-dim pcr-mono">
+            {{ t('fx.inverse', { v: inverseRate(today.rate) }) }} · {{ today.rate_date }}
+            <span v-if="today.stale" class="hero-stale">{{ t('fx.stale', { date: today.rate_date }) }}</span>
+          </div>
+        </div>
+        <div class="hero-stats">
+          <div class="hs">
+            <span class="hs-label">{{ t('fx.rangeHigh') }}</span>
+            <b class="pcr-mono">{{ trendStats ? formatRate(trendStats.high) : '—' }}</b>
+          </div>
+          <div class="hs">
+            <span class="hs-label">{{ t('fx.rangeLow') }}</span>
+            <b class="pcr-mono">{{ trendStats ? formatRate(trendStats.low) : '—' }}</b>
+          </div>
+          <div class="hs">
+            <span class="hs-label">{{ t('fx.rangeChange') }}</span>
+            <b v-if="trendStats" class="pcr-mono" :class="trendStats.change > 0 ? 'is-up' : trendStats.change < 0 ? 'is-down' : ''">
+              {{ trendStats.change > 0 ? '▲' : trendStats.change < 0 ? '▼' : '' }}{{ Math.abs(trendStats.change).toFixed(4) }}
+              <small>{{ trendStats.pct >= 0 ? '+' : '' }}{{ trendStats.pct.toFixed(2) }}%</small>
+            </b>
+            <b v-else>—</b>
+          </div>
+          <div class="hs-foot pcr-dim">{{ t('fx.rangeDays', { n: trendDays }) }}</div>
+        </div>
+      </div>
 
-      <el-col :xs="24" :md="16">
-        <el-card shadow="never">
+      <div class="fx-main">
+        <el-card shadow="never" class="trend-card">
           <template #header>
-            <div class="chart-head">
-              <span>{{ t('fx.trend') }}</span>
-              <el-button size="small" :icon="Refresh" :loading="refreshing" @click="backfill">{{ t('fx.refresh') }}</el-button>
+            <!-- 线画的是库里存下的中行牌价、当前选中的那一列，标出来免得换了列还以为是同一条线 -->
+            <div class="card-head">
+              <span>{{ t('fx.trend') }}<small v-if="trendSource" class="pcr-dim head-note">{{ sourceLabel(trendSource) }}</small></span>
+              <el-radio-group v-model="trendDays" size="small" @change="loadTrend">
+                <el-radio-button v-for="d in TREND_RANGES" :key="d" :value="d">{{ t('fx.rangeDays', { n: d }) }}</el-radio-button>
+              </el-radio-group>
             </div>
           </template>
-          <EChart v-if="history.length" :option="trendOption" :height="isMobile ? '230px' : '300px'" />
+          <EChart v-if="trend.length" :option="trendOption" :height="isMobile ? '240px' : '340px'" />
           <el-empty v-else :description="t('common.noData')" :image-size="80" />
         </el-card>
 
-        <el-card shadow="never" class="config-card">
-          <template #header>{{ t('settings.tabFx') }}</template>
-          <div class="cfg-row">
-            <span>{{ t('fx.source') }}</span>
+        <!-- 两个金额框哪边都能输，另一边跟着算 -->
+        <el-card shadow="never" class="calc-card">
+          <template #header>
+            <div class="card-head"><span>{{ t('fx.calc') }}</span></div>
+          </template>
+          <div class="amt">
+            <span class="amt-cur">JPY</span>
+            <el-input-number v-model="calcJpy" :min="0" :precision="0" :controls="false" inputmode="numeric"
+              :placeholder="t('currency.JPY_short')" class="amt-input" @input="onCalc('jpy', $event)" />
+          </div>
+          <div class="amt-swap"><el-icon><Sort /></el-icon></div>
+          <div class="amt">
+            <span class="amt-cur amt-cur--cny">CNY</span>
+            <el-input-number v-model="calcCny" :min="0" :precision="2" :controls="false" inputmode="decimal"
+              :placeholder="t('currency.CNY_short')" class="amt-input" @input="onCalc('cny', $event)" />
+          </div>
+
+          <!-- 汇率不给选也不给改：一律按最新的今日汇率（与顶部那个大数是同一个），这里只标出用的是哪个 -->
+          <div class="calc-rate">
+            <span class="calc-label">{{ t('fx.calcRate', { unit: RATE_UNIT }) }}</span>
+            <b class="calc-rate-value pcr-mono">{{ today ? formatRate(today.rate) : '—' }}</b>
+            <div v-if="today" class="calc-hint pcr-dim">
+              {{ today.rate_date }} · {{ sourceLabel(today.source) }}
+              <template v-if="today.stale"> {{ t('fx.stale', { date: today.rate_date }) }}</template>
+            </div>
+          </div>
+        </el-card>
+      </div>
+
+      <el-card shadow="never" class="config-card">
+        <template #header>
+          <div class="card-head"><span>{{ t('settings.tabFx') }}</span></div>
+        </template>
+        <div class="cfg-grid">
+          <div class="cfg-cell">
+            <span class="cfg-title">{{ t('fx.source') }}</span>
             <el-select v-model="config.source" class="cfg-select" @change="saveConfig">
               <el-option v-for="a in config.available" :key="a.key" :label="a.label" :value="a.key" />
             </el-select>
           </div>
-          <!-- 开关这一行在手机上也保持左右排：开关本身只有 40px 宽，上下排时它孤零零
-               挂在一整行的左边，看着像漏排了 -->
-          <div class="cfg-row cfg-row--inline">
-            <span>{{ t('fx.autoFetch') }}<br /><small class="pcr-dim">{{ t('fx.autoFetchHint') }}</small></span>
+          <div class="cfg-cell cfg-cell--switch">
+            <div>
+              <span class="cfg-title">{{ t('fx.autoFetch') }}</span>
+              <small class="pcr-dim">{{ t('fx.autoFetchHint') }}</small>
+            </div>
             <el-switch v-model="config.auto_fetch" @change="saveConfig" />
           </div>
-          <div class="cfg-row cfg-row--inline">
-            <span>
-              {{ t('fx.schedule') }}<br />
+          <div class="cfg-cell cfg-cell--switch">
+            <div>
+              <span class="cfg-title">{{ t('fx.schedule') }}</span>
               <small class="pcr-dim">{{ scheduleText }}</small>
-              <small v-if="config.schedule.last_error" class="sched-error"><br />{{ t('fx.scheduleError', { msg: config.schedule.last_error }) }}</small>
-            </span>
+              <small v-if="config.schedule.last_error" class="sched-error">{{ t('fx.scheduleError', { msg: config.schedule.last_error }) }}</small>
+            </div>
             <el-switch v-model="config.schedule.enabled" @change="saveConfig" />
           </div>
-          <div class="cfg-row">
-            <span>{{ t('fx.cachedRange') }}</span>
-            <span class="pcr-dim pcr-mono">
+          <div class="cfg-cell">
+            <span class="cfg-title">{{ t('fx.cachedRange') }}</span>
+            <small class="pcr-dim pcr-mono">
               {{ t('fx.cachedCount', { n: config.cached_count }) }}
-              <template v-if="config.cached_range?.min_date"> · {{ config.cached_range.min_date }} ~ {{ config.cached_range.max_date }}</template>
-            </span>
+              <template v-if="config.cached_range?.min_date"><br />{{ config.cached_range.min_date }} ~ {{ config.cached_range.max_date }}</template>
+            </small>
           </div>
-        </el-card>
-      </el-col>
-    </el-row>
+        </div>
+      </el-card>
+    </template>
+
+    <!-- 给其他系统调用的接口（后端 api/open_api.py）：一个系统一把 UUID 密钥，按系统记调用数。
+         管密钥要管理员，普通用户这张卡整个不出现 -->
+    <el-card v-if="tab === 'open' && auth.isAdmin" shadow="never" class="open-card">
+      <template #header>
+        <div class="quotes-head">
+          <span>{{ t('fx.openApi') }} <small class="pcr-dim">{{ t('fx.openApiHint') }}</small></span>
+          <el-button size="small" type="primary" :icon="Plus" @click="addKey">{{ t('fx.openKeyAdd') }}</el-button>
+        </div>
+      </template>
+      <div class="open-usage">
+        <span class="pcr-mono open-url">GET {{ openApiUrl }}</span>
+        <el-button size="small" link type="primary" class="ml" @click="copy(openApiUrl)">{{ t('common.copy') }}</el-button>
+        <div class="pcr-dim open-help">{{ t('fx.openKeyUsage') }}</div>
+      </div>
+
+      <!-- 七列在手机上排不下，换成一个系统一块：同一份数据、同一组操作 -->
+      <div v-if="isMobile" class="quote-list">
+        <div v-for="k in openKeys" :key="k.id" class="quote-item" :class="{ 'is-off': !k.is_active }">
+          <div class="key-head">
+            <b>{{ k.name }}</b>
+            <el-switch v-model="k.is_active" size="small" @change="toggleKey(k)" />
+          </div>
+          <div class="key-line">
+            <span class="pcr-mono open-url">{{ k.api_key }}</span>
+            <el-button size="small" link type="primary" class="ml" @click="copy(k.api_key)">{{ t('common.copy') }}</el-button>
+          </div>
+          <div class="pcr-dim key-stats">
+            {{ t('fx.openKeyToday') }} {{ k.calls_today }} · {{ t('fx.openKeyTotal') }} {{ k.calls_total }}
+            · {{ t('fx.openKeyLast') }} {{ k.last_called_at || '—' }}
+          </div>
+          <div class="key-actions">
+            <el-button size="small" link @click="renameKey(k)">{{ t('fx.openKeyRename') }}</el-button>
+            <el-button size="small" link @click="resetKey(k)">{{ t('fx.openKeyReset') }}</el-button>
+            <el-button size="small" link type="danger" @click="removeKey(k)">{{ t('common.delete') }}</el-button>
+          </div>
+        </div>
+        <el-empty v-if="!openKeys.length" :description="t('fx.openKeyEmpty')" :image-size="60" />
+      </div>
+      <el-table v-else :data="openKeys" size="small" :row-class-name="({ row }) => row.is_active ? '' : 'is-off'">
+        <el-table-column :label="t('fx.openKeyName')" prop="name" min-width="120" />
+        <el-table-column :label="t('fx.openKey')" min-width="340">
+          <template #default="{ row }">
+            <span class="pcr-mono">{{ row.api_key }}</span>
+            <el-button size="small" link type="primary" class="ml" @click="copy(row.api_key)">{{ t('common.copy') }}</el-button>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('fx.openKeyToday')" prop="calls_today" width="80" align="right" />
+        <el-table-column :label="t('fx.openKeyTotal')" prop="calls_total" width="90" align="right" />
+        <el-table-column :label="t('fx.openKeyLast')" min-width="160">
+          <template #default="{ row }">{{ row.last_called_at || '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('fx.openKeyActive')" width="70" align="center">
+          <template #default="{ row }"><el-switch v-model="row.is_active" size="small" @change="toggleKey(row)" /></template>
+        </el-table-column>
+        <el-table-column width="190" align="right">
+          <template #default="{ row }">
+            <el-button size="small" link @click="renameKey(row)">{{ t('fx.openKeyRename') }}</el-button>
+            <el-button size="small" link @click="resetKey(row)">{{ t('fx.openKeyReset') }}</el-button>
+            <el-button size="small" link type="danger" @click="removeKey(row)">{{ t('common.delete') }}</el-button>
+          </template>
+        </el-table-column>
+        <template #empty><span class="pcr-dim">{{ t('fx.openKeyEmpty') }}</span></template>
+      </el-table>
+    </el-card>
 
     <!-- 定时抓下来的中行牌价，永久保存。中行不公开历史，这张表就是唯一的记录 -->
-    <el-card shadow="never" class="quotes-card">
+    <el-card v-if="tab === 'quotes'" shadow="never" class="quotes-card">
       <template #header>
         <div class="quotes-head">
           <span>{{ t('fx.quotes') }} <small class="pcr-dim">{{ t('fx.quoteCount', { n: quoteTotal }) }}</small></span>
@@ -125,24 +246,39 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Download, Refresh } from '@element-plus/icons-vue'
+import { Connection, Download, Plus, Sort, Tickets, TrendCharts } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
 import { fxApi } from '@/api'
 import { ElMessage } from '@/utils/notify'
-import { RATE_UNIT, formatRate } from '@/utils/format'
+import { RATE_UNIT, formatRate, inverseRate } from '@/utils/format'
 import { INK, tooltipStyle } from '@/utils/chartTheme.js'
 import EChart from '@/components/EChart.vue'
 import { useIsMobile, useIsTouch } from '@/composables/useIsMobile'
+import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
 const { isMobile } = useIsMobile()
 const { isTouch } = useIsTouch()
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+
+const sections = computed(() => [
+  { name: 'rate', labelKey: 'fx.tabRate', icon: TrendCharts },
+  { name: 'quotes', labelKey: 'fx.quotes', icon: Tickets },
+  ...(auth.isAdmin ? [{ name: 'open', labelKey: 'fx.openApi', icon: Connection }] : [])
+])
+// 在哪一块记在 URL 上，刷新还停在同一块；非管理员拿着 ?tab=open 的地址进来时退回第一块
+const tab = ref(sections.value.some((s) => s.name === route.query.tab) ? route.query.tab : 'rate')
+watch(tab, (v) => router.replace({ query: { ...route.query, tab: v } }))
 
 const loading = ref(false)
-const refreshing = ref(false)
 const today = ref(null)
-const history = ref([])
+const trend = ref([])
+const trendSource = ref('')
 const config = ref({ source: '', auto_fetch: true, available: [], labels: {}, cached_count: 0, cached_range: null, schedule: { enabled: true } })
 
 // 今天用中行、历史日期用欧洲央行（规则在后端 fx/service.py），所以每个数都要标出是谁给的
@@ -192,31 +328,153 @@ async function fetchNow() {
     const res = await fxApi.fetchQuote()
     config.value.schedule = res.schedule
     ElMessage.success(t(res.inserted ? 'fx.fetchDone' : 'fx.fetchSame', { time: res.published_at }))
-    await loadQuotes()
+    await Promise.all([loadQuotes(), loadTrend()])
   } catch { /* 拦截器已提示 */ } finally {
     fetching.value = false
   }
 }
 
-const queryDate = ref(null)
-const queryResult = ref(null)
-const queried = ref(false)
+// 地址按当前页面拼：经门户代理打开时站点根不是 /，写死 /api/... 会指到门户自己身上
+const openApiUrl = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}api/v1/open/fx/latest`
+
+// navigator.clipboard 只在 https / localhost 下有，局域网 http 打开时退回老办法
+async function copy(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const el = document.createElement('textarea')
+      el.value = text
+      el.setAttribute('readonly', '')
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      document.body.appendChild(el)
+      el.select()
+      document.execCommand('copy')
+      document.body.removeChild(el)
+    }
+    ElMessage.success(t('common.copied'))
+  } catch { /* 复制不了就算了，地址就在眼前 */ }
+}
+
+const openKeys = ref([])
+
+async function loadKeys() {
+  if (!auth.isAdmin) return
+  try {
+    openKeys.value = (await fxApi.openKeys()).items
+  } catch { /* 拦截器已提示 */ }
+}
+
+// 每个操作都回一整行，原地换掉即可，不必重拉整张表
+function replaceKey(row) {
+  const i = openKeys.value.findIndex((k) => k.id === row.id)
+  if (i >= 0) openKeys.value[i] = row
+  else openKeys.value.push(row)
+}
+
+async function promptName(title, value = '') {
+  const { value: name } = await ElMessageBox.prompt(t('fx.openKeyNamePrompt'), title, {
+    inputValue: value,
+    inputValidator: (v) => Boolean(String(v || '').trim()) || t('fx.openKeyNamePrompt')
+  })
+  return name.trim()
+}
+
+async function addKey() {
+  try {
+    replaceKey(await fxApi.createOpenKey({ name: await promptName(t('fx.openKeyAdd')) }))
+    ElMessage.success(t('common.saved'))
+  } catch { /* 取消或拦截器已提示 */ }
+}
+
+async function renameKey(row) {
+  try {
+    replaceKey(await fxApi.updateOpenKey(row.id, { name: await promptName(t('fx.openKeyRename'), row.name) }))
+    ElMessage.success(t('common.saved'))
+  } catch { /* 取消或拦截器已提示 */ }
+}
+
+async function toggleKey(row) {
+  try {
+    replaceKey(await fxApi.updateOpenKey(row.id, { is_active: row.is_active }))
+  } catch {
+    row.is_active = !row.is_active
+  }
+}
+
+async function resetKey(row) {
+  try {
+    await ElMessageBox.confirm(t('fx.openKeyResetConfirm', { name: row.name }), t('fx.openKeyReset'), { type: 'warning' })
+    replaceKey(await fxApi.resetOpenKey(row.id))
+    ElMessage.success(t('common.saved'))
+  } catch { /* 取消或拦截器已提示 */ }
+}
+
+async function removeKey(row) {
+  try {
+    await ElMessageBox.confirm(t('fx.openKeyRemoveConfirm', { name: row.name }), t('common.delete'), { type: 'warning' })
+    await fxApi.deleteOpenKey(row.id)
+    openKeys.value = openKeys.value.filter((k) => k.id !== row.id)
+    ElMessage.success(t('common.deleted'))
+  } catch { /* 取消或拦截器已提示 */ }
+}
+
+// ── 汇率计算器 ────────────────────────────────────────────────────────
+// 只是给人随手换算的，不落库、不参与任何账。口径与全站一致：日元 × rate ÷ RATE_UNIT，
+// rate 一律是最新的今日汇率（today），不给选日期也不给手改。
+// 记住最后改的是哪一边：汇率刷新时从那一边重算另一边，否则输进去的数会被反算回来、
+// 被取整吃掉零头（日元没有小数，人民币两位）。
+const calcJpy = ref(null)
+const calcCny = ref(null)
+let calcFrom = 'jpy'
+
+// el-input-number 的 @input 在敲字时就触发（v-model 要等失焦），换算要跟着手走
+function onCalc(side, value) {
+  calcFrom = side
+  if (side === 'jpy') calcJpy.value = value
+  else calcCny.value = value
+  recalc()
+}
+
+function recalc() {
+  const rate = Number(today.value?.rate)
+  const valid = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v))
+  if (calcFrom === 'jpy') {
+    calcCny.value = valid(calcJpy.value) && rate > 0
+      ? Math.round(Number(calcJpy.value) * rate / RATE_UNIT * 100) / 100 : null
+  } else {
+    calcJpy.value = valid(calcCny.value) && rate > 0
+      ? Math.round(Number(calcCny.value) * RATE_UNIT / rate) : null
+  }
+}
 
 // 文字色、轴标签色、提示框底色都显式给全，不靠 echarts 自带的 'dark' 主题——
 // EChart.vue 按需引入之后已经不挂那个主题了（理由见 utils/chartTheme.js 的开头）。
 // 少给一项的表现是深色卡片上出现一个白底提示框、或者一排几乎看不见的灰色刻度。
+// 走势图的区间，顶部那几格高 / 低 / 涨跌也按它算（就是图上这段线，不另外请求）
+const TREND_RANGES = [7, 30, 90]
+const trendDays = ref(30)
+const trendStats = computed(() => {
+  const rates = trend.value.map((p) => p.rate)
+  if (!rates.length) return null
+  const first = rates[0]
+  const change = rates[rates.length - 1] - first
+  return { high: Math.max(...rates), low: Math.min(...rates), change, pct: first ? (change / first) * 100 : 0 }
+})
+
 const trendOption = computed(() => ({
   backgroundColor: 'transparent',
   textStyle: { color: INK.primary },
   tooltip: { trigger: 'axis', ...tooltipStyle, valueFormatter: (v) => formatRate(v) },
-  grid: { left: 8, right: 12, bottom: 8, top: 20, containLabel: true },
+  grid: { left: 4, right: 12, bottom: 4, top: 16, containLabel: true },
+  // 一次发布一个点、间隔不均（夜里中行不更新），所以是时间轴而不是按日的类目轴
   xAxis: {
-    type: 'category',
-    data: history.value.map((h) => h.date),
+    type: 'time',
     axisLine: { lineStyle: { color: INK.axis } },
     // 刻度只写月-日：九十天都在一年左右之内，带上年份的十个字符在手机上一屏只放得下
-    // 三四个刻度。提示框里仍是完整日期（取的是类目原值，不经这个 formatter）。
-    axisLabel: { color: INK.muted, fontSize: 11, formatter: (v) => String(v).slice(5) }
+    // 三四个刻度。提示框里仍是完整时间。
+    axisLabel: { color: INK.muted, fontSize: 11, formatter: '{MM}-{dd}' }
   },
   yAxis: {
     type: 'value',
@@ -226,53 +484,43 @@ const trendOption = computed(() => ({
     axisLabel: { color: INK.muted, fontSize: 11, formatter: (v) => v.toFixed(4) }
   },
   series: [{
-    type: 'line', smooth: true, showSymbol: false,
-    data: history.value.map((h) => h.rate),
+    type: 'line', showSymbol: false,
+    data: trend.value.map((h) => [h.time, h.rate]),
     itemStyle: { color: '#5b8cff' },
     lineStyle: { width: 2 },
-    areaStyle: { color: 'rgba(91,140,255,0.12)' }
+    // 渐变用对象写法：echarts.graphic.LinearGradient 要整包引入 echarts 才拿得到
+    areaStyle: {
+      color: {
+        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: 'rgba(91,140,255,0.28)' }, { offset: 1, color: 'rgba(91,140,255,0)' }]
+      }
+    }
   }]
 }))
 
 async function loadAll() {
   loading.value = true
   try {
-    const end = new Date()
-    const start = new Date()
-    start.setDate(start.getDate() - 90)
-    const fmt = (d) => d.toISOString().slice(0, 10)
-    const [tRate, hist, cfg] = await Promise.all([
+    const [tRate, cfg] = await Promise.all([
       fxApi.rate({}).catch(() => null),
-      fxApi.history({ start: fmt(start), end: fmt(end) }),
-      fxApi.getConfig()
+      fxApi.getConfig(),
+      loadTrend()
     ])
     today.value = tRate
-    history.value = hist.items
+    recalc()
     config.value = cfg
   } finally {
     loading.value = false
   }
 }
 
-async function backfill() {
-  refreshing.value = true
+// 最近 trendDays 天的中行牌价。换了区间、换了牌价列、手动抓了一次之后都要重拉，线才跟得上
+async function loadTrend() {
   try {
-    const res = await fxApi.refresh({ days: 90 })
-    ElMessage.success(t('fx.refreshDone', { n: res.cached }))
-    await loadAll()
-  } catch { /* 拦截器已提示 */ } finally {
-    refreshing.value = false
-  }
-}
-
-async function doQuery() {
-  queried.value = true
-  if (!queryDate.value) { queryResult.value = null; return }
-  try {
-    queryResult.value = await fxApi.rate({ date: queryDate.value })
-  } catch {
-    queryResult.value = null
-  }
+    const res = await fxApi.quoteTrend({ days: trendDays.value })
+    trend.value = res.items
+    trendSource.value = res.source
+  } catch { /* 拦截器已提示 */ }
 }
 
 async function saveConfig() {
@@ -283,30 +531,140 @@ async function saveConfig() {
       schedule: config.value.schedule.enabled
     })
     ElMessage.success(t('common.saved'))
+    if (config.value.source !== trendSource.value) loadTrend()
   } catch { /* 拦截器已提示 */ }
 }
 
-onMounted(() => { loadAll(); loadQuotes() })
+onMounted(() => { loadAll(); loadQuotes(); loadKeys() })
 </script>
 
 <style scoped>
-.today-card { margin-bottom: 16px; text-align: center; padding: 8px 0; }
-.today-label { color: #8a94a6; font-size: 13px; margin-bottom: 10px; }
-.today-rate { font-size: 26px; color: #e6edf7; font-weight: 600; }
-.today-rate .unit { font-size: 14px; color: #8a94a6; font-weight: 400; }
-.today-date { font-size: 12px; margin-top: 8px; }
-.query-card :deep(.el-card__body) { padding-top: 12px; }
-.query-row { margin-bottom: 10px; }
-.full { width: 100% !important; }
-.query-result { font-size: 18px; color: #e6edf7; }
-.chart-head { display: flex; justify-content: space-between; align-items: center; }
+.fx-tabs { margin-bottom: 16px; }
+.fx-tabs :deep(.el-tabs__content) { display: none; }
+.fx-tabs :deep(.el-tabs__header) { margin-bottom: 0; }
+.fx-tabs :deep(.el-tabs__nav-wrap::after) { background-color: var(--pcr-border); }
+.tab-label { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ── 汇率页：顶部大数 + 图 / 计算器 + 设置 ────────────────────────────── */
+.fx-hero {
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  padding: 20px 24px;
+  margin-bottom: 16px;
+  border: 1px solid var(--pcr-border);
+  border-radius: 10px;
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(91, 140, 255, 0.16), transparent 55%),
+    var(--pcr-card);
+}
+.hero-main { flex: 1 1 auto; min-width: 0; }
+.hero-label { display: flex; align-items: center; gap: 8px; color: var(--pcr-text-dim); font-size: 13px; }
+.hero-source {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--pcr-accent);
+  background: rgba(91, 140, 255, 0.12);
+}
+.hero-rate { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 4px; }
+.hero-rate b { font-size: 40px; line-height: 1.1; font-weight: 600; color: var(--pcr-text); letter-spacing: 0.5px; }
+.hero-unit { font-size: 14px; color: var(--pcr-text-dim); }
+.hero-sub { font-size: 12px; }
+.hero-stale { color: #f5a623; margin-left: 4px; }
+
+.hero-stats {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(96px, auto));
+  column-gap: 28px;
+  align-content: center;
+  padding-left: 24px;
+  border-left: 1px solid var(--pcr-border);
+}
+.hs { display: flex; flex-direction: column; gap: 4px; }
+.hs-label { font-size: 12px; color: var(--pcr-text-dim); }
+.hs b { font-size: 18px; font-weight: 500; color: var(--pcr-text); white-space: nowrap; }
+.hs b small { font-size: 12px; margin-left: 4px; color: var(--pcr-text-dim); }
+.hs b.is-up { color: var(--pcr-profit); }
+.hs b.is-down { color: var(--pcr-loss); }
+.hs-foot { grid-column: 1 / -1; font-size: 11px; margin-top: 8px; }
+
+.fx-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: stretch; }
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 24px; }
+.head-note { margin-left: 8px; font-size: 12px; }
+
+/* 计算器：两个金额框是这张卡的主角，做大；汇率与日期收在下面一行 */
+.amt {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--pcr-border);
+  border-radius: 8px;
+  background: var(--pcr-bg);
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+.amt:focus-within { border-color: var(--pcr-accent); }
+.amt-cur {
+  flex: none;
+  width: 56px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #f5a623;
+  background: rgba(245, 166, 35, 0.08);
+  border-right: 1px solid var(--pcr-border);
+}
+.amt-cur--cny { color: #4ade80; background: rgba(74, 222, 128, 0.08); }
+.amt-input { flex: 1 1 auto; width: auto !important; }
+.amt-input :deep(.el-input__wrapper) { box-shadow: none !important; background: transparent; padding: 0 14px; }
+.amt-input :deep(.el-input__inner) {
+  height: 48px;
+  text-align: right;
+  font-size: 22px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--pcr-text);
+}
+.amt-swap { display: flex; justify-content: center; padding: 6px 0; color: var(--pcr-text-dim); font-size: 16px; }
+
+.calc-rate { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--pcr-border); }
+.calc-label { display: block; color: var(--pcr-text-dim); font-size: 12px; margin-bottom: 4px; }
+.calc-rate-value { font-size: 18px; font-weight: 500; color: var(--pcr-text); }
+.calc-hint { margin-top: 4px; font-size: 12px; }
+
+/* 设置：四格横排，窄了自动折行；开关格是「说明 —— 开关」左右排 */
 .config-card { margin-top: 16px; }
-.cfg-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #1c2740; }
-.cfg-row:last-child { border-bottom: none; }
-.cfg-row > span { color: #c7d0de; font-size: 14px; }
-.cfg-select { width: 220px !important; }
+.cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.cfg-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--pcr-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.015);
+}
+.cfg-cell--switch { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.cfg-cell--switch > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cfg-cell small { font-size: 12px; line-height: 1.5; }
+.cfg-title { color: var(--pcr-text); font-size: 14px; }
+.cfg-select { width: 100% !important; }
 .sched-error { color: var(--el-color-danger); }
-.quotes-card { margin-top: 16px; }
+
+.open-usage { margin-bottom: 10px; }
+.open-url { font-size: 12px; color: #8a94a6; word-break: break-all; }
+.open-help { font-size: 12px; margin-top: 4px; }
+.open-card .ml { margin-left: 6px; }
+.open-card :deep(.el-table__row.is-off), .quote-item.is-off { opacity: 0.55; }
+.key-head { display: flex; justify-content: space-between; align-items: center; color: #e6edf7; }
+.key-line { margin: 4px 0; }
+.key-stats { font-size: 12px; }
+.key-actions { display: flex; justify-content: flex-end; }
 .quotes-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .quotes-tools { display: flex; gap: 8px; align-items: center; }
 .quotes-date { width: 150px !important; }
@@ -320,27 +678,25 @@ onMounted(() => { loadAll(); loadQuotes() })
 .quote-grid b { font-size: 14px; font-weight: 500; color: #e6edf7; }
 .quote-grid .is-live b { color: #5b8cff; }
 
-/* iPad 横屏（≥992 左右分栏）左列只有 250～300px，26px 的「100 日元 = 4.3210 人民币」
-   会在等号处折行，看着像两个数 */
+/* 平板：图和计算器并排时图只剩四百来像素宽，改成上下排；顶部那条仍然左右排 */
 @media (min-width: 769px) and (max-width: 1200px) {
-  .today-rate { font-size: 22px; }
-}
-@media (hover: none) {
-  .chart-head :deep(.el-button) { min-height: 34px; padding: 8px 12px; }
+  .fx-main { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 768px) {
-  .cfg-row.cfg-row--inline { flex-direction: row; align-items: center; }
-  /* 「说明文字 —— 控件」两边拉开的排法要有富余宽度才成立。360px 的屏上，
-     定宽 220px 的下拉会把左边那句带副标题的说明挤成每行两三个字。窄屏改成上下排：
-     说明占满一行，控件自己占满下一行，顺带也把下拉的点击热区撑到整行宽。 */
-  .cfg-row { flex-direction: column; align-items: stretch; gap: 8px; }
-  .cfg-select { width: 100% !important; }
-  /* 缓存区间那行是纯文本，撑满一行反而该贴左读，不用跟着控件走 */
-  .cfg-row > span:last-child { text-align: left; }
-  /* 「100 日元 = 4.3210 人民币」连币种一共十来个字符，26px 下在窄屏上会折行，
-     折行之后等号两边各占一行，看着像两个数 */
-  .today-rate { font-size: 21px; }
+  /* 顶部那条上下排：三格统计在大数下面排成一行，竖分隔线换成横的 */
+  .fx-hero { flex-direction: column; gap: 14px; padding: 16px; }
+  .hero-rate b { font-size: 32px; }
+  .hero-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 8px;
+    padding: 12px 0 0;
+    border-left: none;
+    border-top: 1px solid var(--pcr-border);
+  }
+  .hs b { font-size: 15px; }
+  .hs b small { display: block; margin-left: 0; }
+  .fx-main { grid-template-columns: minmax(0, 1fr); }
   .quotes-tools { width: 100%; }
   .quotes-date { flex: 1; width: auto !important; }
   .pager { justify-content: center; }

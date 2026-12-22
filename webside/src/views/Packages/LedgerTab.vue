@@ -3,15 +3,12 @@
        回到全部（同资金池的按出资人）；下面是流水，照原来手记的表格排：一行一个包裹（单号、每个型号的单价 × 数量、金额），
        回款插在中间，最右一列滚出欠款余额。余额全是后端现算的（api/paybacks_api.py），这里只排版 -->
   <div>
-    <div class="page-head">
-      <el-tag v-if="buyerKey" closable size="small" type="primary" effect="dark" class="filter-chip"
+    <!-- 「记一笔回款」在页面那一层的标签条上（index.vue）；这里只剩只看某个买家时的那枚筛选标签 -->
+    <div v-if="buyerKey" class="page-head">
+      <el-tag closable size="small" type="primary" effect="dark" class="filter-chip"
         @close="emit('update:buyerKey', '')">
         {{ t('payback.buyer') }}：{{ current?.name || t('payback.noBuyer') }}
       </el-tag>
-      <div class="head-actions">
-        <el-button :icon="Box" @click="emit('add-package', current?.id ?? null)">{{ t('package.add') }}</el-button>
-        <el-button type="primary" :icon="Plus" @click="emit('add-payback', current?.id ?? null)">{{ t('payback.add') }}</el-button>
-      </div>
     </div>
 
     <div v-if="ledger.buyers.length" class="buyer-grid">
@@ -50,15 +47,15 @@
             <span class="pcr-mono" :class="{ 'pcr-dim': e.date_missing }">{{ e.date }}</span>
             <el-tag size="small" :type="e.buyer_id ? 'primary' : 'info'" effect="plain">{{ buyerName(e.buyer_id) }}</el-tag>
             <el-tag v-if="e.type === 'payback'" size="small" type="success" effect="dark">{{ t('payback.tag') }}</el-tag>
-            <span v-else class="pcr-mono">{{ e.tracking_no || e.package_no }}</span>
+            <span v-else class="pcr-mono">{{ e.package_no }}</span>
             <b class="l-amount pcr-mono" :class="{ 'pcr-profit': e.type === 'payback' }">{{ amountText(e) }}</b>
           </div>
           <div v-if="e.type === 'package'" class="l-models">
+            <span class="pcr-mono" :class="{ 'pcr-dim': !e.tracking_no }">{{ e.tracking_no || t('package.trackingNone') }}</span>
             <span v-for="g in e.models" :key="g.model || ''" class="l-model">
               {{ g.model || t('payback.noModel') }} <b class="pcr-mono">×{{ g.qty }}</b>
               <i class="pcr-mono pcr-dim">@{{ unitText(g) }}</i>
             </span>
-            <span v-if="e.contents" class="pcr-dim">{{ e.contents }}</span>
           </div>
           <div v-else class="l-models pcr-dim">
             {{ e.bank_card || t('payback.bankCardNone') }}<template v-if="e.note"> · {{ e.note }}</template>
@@ -83,25 +80,27 @@
             <span :class="{ 'pcr-dim': !row.buyer_id }">{{ buyerName(row.buyer_id) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('payback.trackingCol')" min-width="220">
+        <el-table-column :label="t('package.packageNo')" width="132">
+          <template #default="{ row }">
+            <span v-if="row.type === 'package'" class="pcr-mono">{{ row.package_no }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('payback.trackingCol')" min-width="200">
           <template #default="{ row }">
             <template v-if="row.type === 'package'">
               <div class="cell-line">
                 <span v-if="row.tracking_no" class="pcr-mono">{{ row.tracking_no }}</span>
                 <span v-else class="pcr-dim">{{ t('package.trackingNone') }}</span>
-                <el-tag v-if="row.paid_back" size="small" type="success" effect="plain">{{ t('package.paidBackYes') }}</el-tag>
-              </div>
-              <div class="pcr-dim sub ellipsis">
-                <span class="pcr-mono">{{ row.package_no }}</span><template v-if="row.contents"> · {{ row.contents }}</template>
               </div>
             </template>
             <template v-else>
+              <!-- 回款行压成一行：标签、银行卡、回款前欠款、备注依次排开，放不下的从末尾省略 -->
               <div class="cell-line">
-                <el-tag size="small" type="success" effect="dark">{{ t('payback.tag') }}</el-tag>
-                <span :class="{ 'pcr-dim': !row.bank_card }">{{ row.bank_card || t('payback.bankCardNone') }}</span>
-              </div>
-              <div class="pcr-dim sub ellipsis">
-                {{ t('payback.before', { amount: cny(row.balance_before) }) }}<template v-if="row.note"> · {{ row.note }}</template>
+                <el-tag size="small" type="success" effect="dark" class="no-shrink">{{ t('payback.tag') }}</el-tag>
+                <span class="no-shrink" :class="{ 'pcr-dim': !row.bank_card }">{{ row.bank_card || t('payback.bankCardNone') }}</span>
+                <span class="pcr-dim sub ellipsis">
+                  {{ t('payback.before', { amount: cny(row.balance_before) }) }}<template v-if="row.note"> · {{ row.note }}</template>
+                </span>
               </div>
             </template>
           </template>
@@ -141,17 +140,17 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Box, Plus, WarningFilled } from '@element-plus/icons-vue'
+import { WarningFilled } from '@element-plus/icons-vue'
 import { cny } from '@/utils/format'
 import { useIsCompact } from '@/composables/useIsMobile'
-import { plain } from './money'
+import { unitText } from './money'
 
 const props = defineProps({
   ledger: { type: Object, default: () => ({ buyers: [], entries: [] }) },
   // 只看哪本账：买家 id 的字符串，未指定买家那本是 'none'（null 当不了「选中了」），空串 = 全部
   buyerKey: { type: String, default: '' }
 })
-const emit = defineEmits(['update:buyerKey', 'open-package', 'open-payback', 'add-package', 'add-payback'])
+const emit = defineEmits(['update:buyerKey', 'open-package', 'open-payback'])
 const { t } = useI18n()
 const { isCompact } = useIsCompact()
 
@@ -186,11 +185,6 @@ const models = computed(() => {
 })
 const groupOf = (row, model) => (row.models || []).find((g) => (g.model || '') === model)
 
-// 同型号单价不一样时把几个价都列出来，不取平均；有卡连价都没有的打个问号
-function unitText(g) {
-  const base = g.unit_price != null ? plain(g.unit_price) : g.prices.map(plain).join(' / ')
-  return (base || '') + (g.missing ? ' ?' : '')
-}
 
 function amountText(e) {
   if (e.type === 'payback') return '−' + cny(e.amount)
@@ -219,11 +213,11 @@ function onOpen(e) {
 
 <style scoped>
 .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.head-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .mb { margin-bottom: 12px; }
 .sub { font-size: 11px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cell-line { display: flex; align-items: center; gap: 6px; }
+.cell-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.no-shrink { flex: none; }
 .warn-icon { color: #e6a23c; }
 .warn-text { color: #e6a23c; }
 .owed { color: #e6a23c; }
@@ -292,8 +286,6 @@ function onOpen(e) {
   .l-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; }
 }
 @media (max-width: 768px) {
-  .head-actions { width: 100%; }
-  .head-actions .el-button { flex: 1 1 40%; margin-left: 0; }
   .buyer-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .table-card :deep(.el-card__body) { padding: 8px; }
 }

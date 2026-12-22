@@ -33,7 +33,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"], dependencies=[Depend
 _MONTH_BUCKET_DAYS = 120
 
 # 「待处理」面板关心的状态：流程没走完、需要人去推一把的那些
-_WORK_STATUSES = ["test_failed", "returning", "shipped"]
+_WORK_STATUSES = ["test_failed", "returning", "packed", "shipped"]
 
 
 def _sum(values: List[Any]) -> float:

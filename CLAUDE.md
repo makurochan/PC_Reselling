@@ -35,6 +35,9 @@ pyinstaller.bat           # 版本号改脚本顶部的 VERSION；只替换旧 e
   （与 `D:\Project\FreeMarket_Manager` 同一套做法），激活失败时会回退到 `activate.bat` 的全路径。
   首次使用需先手动建环境：`conda create -y -n PC_Reselling python=3.12`，再
   `pip install -r requirements.txt`。
+- 热重载是 `server._supervise_reload()` 自己写的，**别换回 uvicorn 的 `reload=True`**：它在 Windows 上用
+  Ctrl+C 事件停旧进程，会波及同一控制台里的 Vite 和 start.bat（弹「终止批处理操作吗」）。开了热重载时
+  监听 9910 的是工作子进程，父进程只盯文件，所以 start.bat 收尾要把父子一起结束。
 - **项目里没有任何测试、linter 或 formatter 配置**，不要假装有；验证靠起服务点页面。
 - 首次运行需要 `conf.ini`（gitignore，后端会生成一份默认的），建表在启动时自动跑。
 
@@ -210,14 +213,19 @@ RESTRICT），**不存名字**——用户名和显示名都能改，存名字�
 
 ### 包裹回款
 
-「包裹回款」页（`views/Packages`）是包裹打包与回款对账合在一起的四个标签：对账 / 包裹 / 银行卡 / 买家。
-**一个买家一本账**：包裹价值是应收、`paybacks` 是回款，欠款余额与逐行滚动余额都由 `/ledger` 现算、
-不落库；回款只记流水，**不改**包裹的「已回款」标记，也不碰卡的状态和资金池（规则在 `paybacks_api.py`
+「包裹回款」页（`views/Packages`）是包裹打包与回款对账合在一起的四个标签：对账 / 已打包 / 银行卡 / 买家（没填单号的包裹在「已打包」，填了就挪进对账，一个包裹只在一处）。
+**一个买家一本账**：已发出（有单号）的包裹价值是应收、还没发的不进账，`paybacks` 是回款，欠款余额与逐行滚动余额都由 `/ledger` 现算、
+不落库；回款只记流水，不碰卡的状态和资金池；包裹本身不再记回款（`paid_back` 列只留不用），已打款在货自己的详情里改（规则在 `paybacks_api.py`
 的 docstring）。数据全由 `index.vue` 持有、各标签页只排版，两个编辑弹窗（`PackageEditor` /
 `PaybackEditor`）也挂在那一层——任何一样改了余额都要重滚，分开拉必然出现一边是旧数。
 这两个弹窗**没有保存按钮**，用的是同一份 `useAutoSave`：新建的那一行在第一次改动（回款要日期金额填齐）
 时才建出来，关闭走 `before-close` 先 flush，这一轮存过才通知页面重拉。
-包裹请求体里没带 `buyer_id` 时保留原值（旧页面保存不该把包裹从买家账上摘掉）。
+包裹请求体里没带 `buyer_id` 时保留原值（旧页面保存不该把包裹从买家账上摘掉），`part_ids` 同理。
+包裹里的卡分单卡（`package_cards`）和整机里的显卡部件（`package_parts`）两张关联表，接口上合成一个
+`cards` 列表、靠 `kind` 区分，前端按 `key`（`card-12` / `part-5`）认，两张表的 id 会撞号。
+**包裹（不是回款流水）会改货**：弹窗里每张卡的售价直接写回货上（人民币，随后走资金池同步）；装箱推到
+已打包、填了单号推到已寄出（已打款不归包裹管，也绝不往回拉），移出时按关联行的 `prev_status` 退回——所以关联是按货 id 增量写，
+别改回先删后插。规则在 `packages_api.py` 的 docstring。
 
 ### 实物置换
 
@@ -324,6 +332,10 @@ RESTRICT），**不存名字**——用户名和显示名都能改，存名字�
   行上，行不存在就无处可挂，但这不该变成「你得先填点什么才能拍照」。
 - 鉴权：Bearer JWT，默认**永不过期**，靠 `users.token_version` 自增作废旧令牌（改密码 / 重置密码 /
   停用 / 强制下线）。新增受保护路由挂 `dependencies=[Depends(require_auth)]`（管理员用 `require_admin`）。
+  **例外是 `/open/*`**（`api/open_api.py`）：给其他系统调的接口，不认 JWT，认的是一个系统一把的
+  UUID 密钥（`open_api_keys`，`X-API-Key` 头或 `?key=`），每次调用按「密钥 × 天」记数。新的对外路由
+  挂在它的 `router` 上就自动带上校验和计数；只许读库、不许打网络。目前只有 `/open/fx/latest`
+  （最新一条中行牌价）。密钥在汇率页由管理员发放（`/open-keys`）。
   登录响应只有 `auth.issue_login()` 一个出口（账号密码与门户单点登录共用，前端 `stores/auth.js` 的
   `enter()` 只认这一种形状）；用户行的列清单是 `auth.USER_COLUMNS`。用户管理（`users_api.py`）的
   护栏写在它的 docstring 里：不能对自己停用 / 降级 / 删除，至少留一个启用中的管理员。
