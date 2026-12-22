@@ -331,6 +331,7 @@ _TABLES: List[Tuple[str, str]] = [
             -- 这件东西是谁的，也是钱从谁的池里扣：指向 users.id（见 src.people）。
             -- 存 id 不存名字，是因为用户名 / 显示名都能改，存名字的话改一次名账就断成两截。
             owner_id   INT UNSIGNED NULL COMMENT '归属人（users.id）；NULL = 未指定',
+            owner_set_by INT UNSIGNED NULL COMMENT '最后一次改归属人的用户（users.id），见 people.owner_change',
             -- 已停用：改成 owner_id 之前存的是名字，迁移（_migrate_owner_to_users）读过一次，只留不删
             owner      VARCHAR(64) NULL COMMENT '已停用，见 owner_id',
             status     VARCHAR(24) NOT NULL DEFAULT 'purchased',
@@ -430,6 +431,7 @@ _TABLES: List[Tuple[str, str]] = [
             pool_fx_rate      DECIMAL(18,8) NULL COMMENT '这台设备实际吃到的加权汇率，仅供展示',
 
             owner_id   INT UNSIGNED NULL COMMENT '归属人（users.id，与 cards.owner_id 同义）；部件不另填时跟随它',
+            owner_set_by INT UNSIGNED NULL COMMENT '最后一次改归属人的用户（users.id），见 people.owner_change',
             owner      VARCHAR(64) NULL COMMENT '已停用，见 owner_id',
             status     VARCHAR(24) NOT NULL DEFAULT 'purchased',
             note       TEXT NULL,
@@ -477,6 +479,7 @@ _TABLES: List[Tuple[str, str]] = [
             -- NULL = 跟随整机的归属人。只有这一件确实归别人时才填，否则改整机的归属人
             -- 还得把十来个部件挨个改一遍。
             owner_id   INT UNSIGNED NULL COMMENT '部件自己的归属人（users.id）；NULL = 跟随整机',
+            owner_set_by INT UNSIGNED NULL COMMENT '最后一次改归属人的用户（users.id），见 people.owner_change',
             owner      VARCHAR(64) NULL COMMENT '已停用，见 owner_id',
             status     VARCHAR(24) NOT NULL DEFAULT 'purchased',
             note       VARCHAR(500) NULL,
@@ -1028,6 +1031,12 @@ _MIGRATIONS: List[Tuple[str, str, str]] = [
     # 装箱前的状态：装进包裹会把卡推到已寄出 / 已打款，移出时要能退回去（见 api/packages_api.py）
     ("package_cards", "prev_status", "prev_status VARCHAR(24) NULL AFTER card_id"),
     ("package_parts", "prev_status", "prev_status VARCHAR(24) NULL AFTER part_id"),
+    # 谁最后一次改了归属人：只有归属人本人和这个人能再改（见 people.owner_change）。
+    # 不加外键——它只是个记号，删一个只改过归属、名下没货的人不该被它挡住；
+    # 存量行是 NULL，即只有归属人本人能改
+    ("cards", "owner_set_by", "owner_set_by INT UNSIGNED NULL AFTER owner_id"),
+    ("devices", "owner_set_by", "owner_set_by INT UNSIGNED NULL AFTER owner_id"),
+    ("device_parts", "owner_set_by", "owner_set_by INT UNSIGNED NULL AFTER owner_id"),
 ]
 
 

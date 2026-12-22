@@ -69,7 +69,7 @@
       </el-form-item>
       <!-- 空着 = 跟随整机。只有这一件确实归了别人（比如置换进来的那块卡还算单的）才填 -->
       <el-form-item :label="t('owner.label')">
-        <OwnerSelect v-model="part.owner_id"
+        <OwnerSelect v-model="part.owner_id" :locked="ownerLocked" :locked-owner="lockedOwner"
           :placeholder="deviceOwner ? t('owner.followDeviceOf', { name: deviceOwner }) : t('owner.followDevice')" />
       </el-form-item>
       <el-form-item :label="t('card.saleAmount')">
@@ -115,7 +115,10 @@ const props = defineProps({
   // 能不能删。同类只剩一件的必有槽位传 false
   deletable: { type: Boolean, default: true },
   // 整机归属人的显示名：部件自己没填时就是他，用作下拉的占位提示
-  deviceOwner: { type: String, default: null }
+  deviceOwner: { type: String, default: null },
+  // 归属人下拉锁不锁、锁住时说归谁：由页面按上次保存的值算好（见 DeviceDetail 的 partOwnerLocked）
+  ownerLocked: { type: Boolean, default: false },
+  lockedOwner: { type: Number, default: null }
 })
 const emit = defineEmits(['remove', 'swap'])
 

@@ -313,27 +313,32 @@ def get_card(card_id: int):
 
 
 @router.post("/draft")
-def create_draft():
+def create_draft(claims: dict = Depends(require_auth)):
     """建一张空草稿卡，只为拿到 id 和管理编号——列表页点「新增显卡」就调它，拿到 id 后
     直接跳进这张卡的详情页填写，于是新增与编辑是同一个界面，图片也能立刻上传。
 
     草稿不进列表也不进统计（is_draft=1）。详情页上存下第一笔改动就会走 update 转正；
     什么都没填就离开则由前端删掉它，残留的（关浏览器等）由启动时的 _cleanup_stale_drafts
     兜底清理。
+
+    归属人默认是建它的人（规则见 people 模块文档）。
     """
     mgmt_no = cards.next_mgmt_no()
+    me = claims["user_id"]
     card_id = db.insert(
-        "INSERT INTO cards (mgmt_no, status, is_draft) VALUES (%s, 'purchased', 1)",
-        (mgmt_no,),
+        "INSERT INTO cards (mgmt_no, status, is_draft, owner_id, owner_set_by) "
+        "VALUES (%s, 'purchased', 1, %s, %s)",
+        (mgmt_no, me, me),
     )
     return {"id": card_id, "mgmt_no": mgmt_no}
 
 
 @router.post("")
-def create_card(payload: CardPayload):
+def create_card(payload: CardPayload, claims: dict = Depends(require_auth)):
     fx = _apply_fx(payload)
     values = {name: _clean(getattr(payload, name)) for name in _WRITABLE}
     values["owner_id"] = people.check(values["owner_id"])
+    values["owner_set_by"] = people.owner_change(None, None, values["owner_id"], claims["user_id"])
     values["mgmt_no"] = cards.next_mgmt_no()
     values.update({k: fx[k] for k in
                    ("purchase_fx_rate", "purchase_fx_date", "sale_fx_rate", "sale_fx_date", "fx_manual")})
@@ -353,14 +358,17 @@ def create_card(payload: CardPayload):
 
 
 @router.put("/{card_id}")
-def update_card(card_id: int, payload: CardPayload):
+def update_card(card_id: int, payload: CardPayload, claims: dict = Depends(require_auth)):
     existing = db.query_one("SELECT * FROM cards WHERE id = %s", (card_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="显卡不存在")
 
-    fx = _apply_fx(payload)
     values = {name: _clean(getattr(payload, name)) for name in _WRITABLE}
     values["owner_id"] = people.check(values["owner_id"])
+    # 先过归属人这一关再算汇率：没权限的保存整笔拒掉，别的字段也不落库
+    values["owner_set_by"] = people.owner_change(
+        existing["owner_id"], existing.get("owner_set_by"), values["owner_id"], claims["user_id"], "这张显卡")
+    fx = _apply_fx(payload)
     values.update({k: fx[k] for k in
                    ("purchase_fx_rate", "purchase_fx_date", "sale_fx_rate", "sale_fx_date", "fx_manual")})
     # 一旦保存就转正：草稿变正式卡，从此进列表与统计

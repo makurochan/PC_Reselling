@@ -480,7 +480,8 @@ export default {
     label: 'Owner',
     none: 'Unassigned',
     followDevice: 'Same as device',
-    followDeviceOf: 'Same as device ({name})'
+    followDeviceOf: 'Same as device ({name})',
+    locked: 'Owned by {name}. Only they, or whoever assigned it to them, can change the owner'
   },
   swap: {
     action: 'Swap',

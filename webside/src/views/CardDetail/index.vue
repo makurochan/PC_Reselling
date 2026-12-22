@@ -87,7 +87,7 @@
               <StatusSelect v-model="form.status" />
             </el-form-item>
             <el-form-item :label="t('owner.label')" class="f-owner">
-              <OwnerSelect v-model="form.owner_id" />
+              <OwnerSelect v-model="form.owner_id" :locked="ownerLocked" />
             </el-form-item>
             <!-- 序列号 30 位字母数字，给它最宽的一格才看得全 -->
             <el-form-item :label="t('card.serialNo')" class="f-serial">
@@ -282,6 +282,7 @@ import DetailShell from '@/components/DetailShell.vue'
 import MediaManager from '@/components/MediaManager.vue'
 import MoneyInput from '@/components/MoneyInput.vue'
 import OwnerSelect from '@/components/OwnerSelect.vue'
+import { useAuthStore } from '@/stores/auth'
 import SwapDialog from '@/components/SwapDialog.vue'
 import SwapHistory from '@/components/SwapHistory.vue'
 import PoolBreakdown from '@/components/PoolBreakdown.vue'
@@ -305,6 +306,9 @@ const { isTouch } = useIsTouch()
 // 两者必须分开：保存的返回值要用来刷新展示部分，但绝不能回灌 form——用户在请求
 // 往返的那几百毫秒里敲的字会被它覆盖掉。
 const card = ref(null)
+const auth = useAuthStore()
+// 按上次保存的值判断：自己刚把归属改给别人，存完了也还能再改回来
+const ownerLocked = computed(() => !!card.value && !auth.canChangeOwner(card.value.owner_id, card.value.owner_set_by))
 const loading = ref(false)
 const hostingConfigured = ref(true)
 

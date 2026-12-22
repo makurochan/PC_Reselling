@@ -207,7 +207,36 @@ def _check_owners(payload: DevicePayload) -> None:
         people.check(user_id)
 
 
-def _write_parts(device_id: int, payload: DevicePayload, fx: Dict[str, Any]) -> None:
+def _part_owner_set_by(device_id: Optional[int], device_row: Optional[Dict[str, Any]],
+                       payload: DevicePayload, user_id: int) -> List[Optional[int]]:
+    """逐个部件过一遍「能不能改归属人」（people.owner_change），返回各自该写的 owner_set_by。
+
+    部件的归属人为空 = 跟随整机，所以它原来实际归谁、谁改的，要看整机那两列；改没改
+    则按部件自己那一列比——原样回传的空值不算改。和 _check_owners 一样在写任何东西
+    之前做完：半路拒掉会留下一台只存了一半的机器。"""
+    old = {}
+    if device_id:
+        old = {int(r["id"]): r for r in db.query(
+            "SELECT id, owner_id, owner_set_by FROM device_parts WHERE device_id = %s", (device_id,))}
+    dev_owner = device_row.get("owner_id") if device_row else None
+    dev_by = device_row.get("owner_set_by") if device_row else None
+    out = []
+    for part in payload.parts:
+        row = old.get(int(part.id)) if part.id else None
+        new = part.owner_id or None
+        if row and (row["owner_id"] or None) == new:
+            out.append(row["owner_set_by"])
+        elif row and row["owner_id"]:
+            out.append(people.owner_change(row["owner_id"], row["owner_set_by"], new, user_id, "这个部件"))
+        elif row:
+            out.append(people.owner_change(dev_owner, dev_by, new, user_id, "这个部件"))
+        else:
+            out.append(people.owner_change(None, None, new, user_id))
+    return out
+
+
+def _write_parts(device_id: int, payload: DevicePayload, fx: Dict[str, Any],
+                 set_by: List[Optional[int]]) -> None:
     """按 id 增量写入这台设备的部件：带 id 的原地更新，没 id 的新插，这次没提交的删掉。
 
     原先是「先全删再全插」——写起来简单，代价是部件行的 id 每存一次就换一批。部件能
@@ -221,11 +250,13 @@ def _write_parts(device_id: int, payload: DevicePayload, fx: Dict[str, Any]) -> 
         "SELECT id FROM device_parts WHERE device_id = %s", (device_id,))}
     kept = set()
 
-    insert_sql = "INSERT INTO device_parts ({cols}, device_id, sale_fx_rate, sale_fx_date) VALUES ({ph})".format(
+    insert_sql = ("INSERT INTO device_parts ({cols}, device_id, sale_fx_rate, sale_fx_date, owner_set_by) "
+                  "VALUES ({ph})").format(
         cols=", ".join(f"`{c}`" for c in _PART_COLUMNS),
-        ph=", ".join(["%s"] * (len(_PART_COLUMNS) + 3)),
+        ph=", ".join(["%s"] * (len(_PART_COLUMNS) + 4)),
     )
-    update_sql = "UPDATE device_parts SET {sets}, sale_fx_rate = %s, sale_fx_date = %s WHERE id = %s".format(
+    update_sql = ("UPDATE device_parts SET {sets}, sale_fx_rate = %s, sale_fx_date = %s, owner_set_by = %s "
+                  "WHERE id = %s").format(
         sets=", ".join(f"`{c}` = %s" for c in _PART_COLUMNS),
     )
 
@@ -239,10 +270,10 @@ def _write_parts(device_id: int, payload: DevicePayload, fx: Dict[str, Any]) -> 
             # id 必须确认属于这台设备才认：否则一个伪造的 id 就能改到别人的部件上
             part_id = int(part.id) if part.id and int(part.id) in existing else None
             if part_id:
-                cur.execute(update_sql, row + [rate, rate_date, part_id])
+                cur.execute(update_sql, row + [rate, rate_date, set_by[index], part_id])
                 kept.add(part_id)
             else:
-                cur.execute(insert_sql, row + [device_id, rate, rate_date])
+                cur.execute(insert_sql, row + [device_id, rate, rate_date, set_by[index]])
 
         stale = existing - kept
         if stale:
@@ -307,27 +338,34 @@ def get_device(device_id: int):
 
 
 @router.post("/draft")
-def create_draft():
+def create_draft(claims: dict = Depends(require_auth)):
     """建一台空草稿设备，只为拿到 id 与管理编号——列表页点「新增整机」就调它，拿到 id
     后直接跳进这台设备的详情页填写（与显卡同一套流程）。
 
     草稿不进列表也不进统计（is_draft=1）。详情页上存下第一笔改动就会走 update 转正；
     什么都没填就离开则由前端删掉，残留的（关浏览器等）由启动时的 _cleanup_stale_drafts
     兜底清理。
+
+    归属人默认是建它的人（规则见 people 模块文档）。
     """
     mgmt_no = devices.next_mgmt_no()
+    me = claims["user_id"]
     device_id = db.insert(
-        "INSERT INTO devices (mgmt_no, status, is_draft) VALUES (%s, 'purchased', 1)",
-        (mgmt_no,),
+        "INSERT INTO devices (mgmt_no, status, is_draft, owner_id, owner_set_by) "
+        "VALUES (%s, 'purchased', 1, %s, %s)",
+        (mgmt_no, me, me),
     )
     return {"id": device_id, "mgmt_no": mgmt_no}
 
 
 @router.post("")
-def create_device(payload: DevicePayload):
+def create_device(payload: DevicePayload, claims: dict = Depends(require_auth)):
     _check_owners(payload)
+    me = claims["user_id"]
+    part_set_by = _part_owner_set_by(None, None, payload, me)
     fx = _apply_fx(payload)
     values = {name: _clean(getattr(payload, name)) for name in _WRITABLE}
+    values["owner_set_by"] = people.owner_change(None, None, values["owner_id"], me)
     values["mgmt_no"] = devices.next_mgmt_no()
     values["purchase_fx_rate"] = fx["purchase_fx_rate"]
     values["purchase_fx_date"] = fx["purchase_fx_date"]
@@ -340,7 +378,7 @@ def create_device(payload: DevicePayload):
         ),
         [values[c] for c in columns],
     )
-    _write_parts(device_id, payload, fx)
+    _write_parts(device_id, payload, fx, part_set_by)
     devices.log_status(device_id, None, values["status"], "创建")
     # 先同步资金池扣款再读回：分摊结果是写在设备行上的，读早了成本还是空的
     funds.sync_device_and_rebuild(device_id)
@@ -348,14 +386,20 @@ def create_device(payload: DevicePayload):
 
 
 @router.put("/{device_id}")
-def update_device(device_id: int, payload: DevicePayload):
+def update_device(device_id: int, payload: DevicePayload, claims: dict = Depends(require_auth)):
     existing = _load(device_id)
     if not existing:
         raise HTTPException(status_code=404, detail="设备不存在")
 
     _check_owners(payload)
+    me = claims["user_id"]
+    # 先过归属人这一关（整机和各部件）：没权限的保存整笔拒掉，别的字段也不落库
+    owner_set_by = people.owner_change(
+        existing["owner_id"], existing.get("owner_set_by"), payload.owner_id, me, "这台整机")
+    part_set_by = _part_owner_set_by(device_id, existing, payload, me)
     fx = _apply_fx(payload)
     values = {name: _clean(getattr(payload, name)) for name in _WRITABLE}
+    values["owner_set_by"] = owner_set_by
     values["purchase_fx_rate"] = fx["purchase_fx_rate"]
     values["purchase_fx_date"] = fx["purchase_fx_date"]
     # 一旦保存就转正：草稿变正式设备，从此进列表与统计
@@ -367,7 +411,7 @@ def update_device(device_id: int, payload: DevicePayload):
         ),
         list(values.values()) + [device_id],
     )
-    _write_parts(device_id, payload, fx)
+    _write_parts(device_id, payload, fx, part_set_by)
     devices.log_status(device_id, existing["status"], values["status"], "编辑")
     funds.sync_device_and_rebuild(device_id)
     return _result(device_id, fx["warnings"])

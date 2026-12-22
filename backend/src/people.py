@@ -21,6 +21,12 @@
 每一件货都存不进去。**删人**则在 users_api 里被挡住：名下还有货或钱的人删不掉
 （外键也是 RESTRICT），停用即可。
 
+**谁能改归属人**（``owner_change``）：归属人本人，或者「把归属改成现在这个人」的那个人
+（``owner_set_by``）。A 不能把 B 的货改走；但 A 手滑把自己的货改成了 C（其实该是 B），
+A 还得能改回来——此时归属人已经是 C，只认本人的话 A 就再也够不着了，所以要记下是谁改的。
+没有归属人的货谁都能认领。管理员也不例外：归属人决定钱从谁的池里扣，不该有人能替别人改。
+新建（草稿、从商品页导入）时归属人默认是建它的人。
+
 老的 ``owner`` / ``contributor`` 名字列与 ``fund_contributors`` 字典只留不删，不再读写，
 迁移见 schema._migrate_owner_to_users。
 """
@@ -85,6 +91,24 @@ def check(user_id: Optional[int], label: str = "归属人") -> Optional[int]:
     if not db.query_one("SELECT id FROM users WHERE id = %s", (int(user_id),)):
         raise HTTPException(status_code=400, detail=f"{label}不存在，可能刚被删除，请刷新页面后重选")
     return int(user_id)
+
+
+def owner_change(old_owner: Any, old_set_by: Any, new_owner: Optional[int], user_id: int,
+                 what: str = "这件货") -> Optional[int]:
+    """校验 ``user_id`` 能不能把归属人从 ``old_owner`` 改成 ``new_owner``，返回该写进
+    ``owner_set_by`` 的值。规则见模块文档。
+
+    没改就原样返回旧的 ``owner_set_by``：详情页每次自动保存都带着整张表单，归属人
+    原样回传不算一次修改，否则别人改个备注就把「谁改的归属」覆盖成了他。"""
+    old = int(old_owner) if old_owner else None
+    if old == (int(new_owner) if new_owner else None):
+        return int(old_set_by) if old_set_by else None
+    if old is not None and user_id not in (old, int(old_set_by or 0)):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{what}归属于「{name_of(old)}」，只有本人或把归属改成 TA 的人能修改归属人",
+        )
+    return user_id
 
 
 def reference_counts(user_id: int) -> List[str]:

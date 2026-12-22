@@ -480,7 +480,8 @@ export default {
     label: '所有者',
     none: '未指定',
     followDevice: '本体に従う',
-    followDeviceOf: '本体に従う（{name}）'
+    followDeviceOf: '本体に従う（{name}）',
+    locked: '{name} の所有です。本人か、所有者をこの人に変更した人だけが変更できます'
   },
   swap: {
     action: '交換',

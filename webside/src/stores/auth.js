@@ -32,11 +32,18 @@ export const useAuthStore = defineStore('auth', () => {
     } catch { /* 401 由 http.js 统一处理 */ }
   }
 
+  // 能不能改这件货的归属人：没有归属人、归属人是自己、或者是自己把归属改成了现在这个人。
+  // 传的是上次保存的值（不是表单里正在改的）。只管界面上锁不锁，真正的校验在后端 people.owner_change
+  function canChangeOwner(ownerId, setBy) {
+    const me = user.value?.id
+    return !ownerId || ownerId === me || setBy === me
+  }
+
   function logout() {
     authStorage.clearAuth()
     user.value = null
     window.location.hash = '#/login'
   }
 
-  return { user, isAdmin, displayName, enter, login, refresh, setUser, logout }
+  return { user, isAdmin, displayName, enter, login, refresh, setUser, canChangeOwner, logout }
 })

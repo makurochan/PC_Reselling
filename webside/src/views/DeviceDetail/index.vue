@@ -71,7 +71,7 @@
             </el-form-item>
             <!-- 整机的归属人，部件没单独填的都跟随它 -->
             <el-form-item :label="t('owner.label')" class="f-owner">
-              <OwnerSelect v-model="form.owner_id" />
+              <OwnerSelect v-model="form.owner_id" :locked="ownerLocked" />
             </el-form-item>
             <el-form-item :label="t('card.platform')" class="f-platform">
               <el-select v-model="form.source_platform" clearable>
@@ -197,6 +197,8 @@
                 :net="partNet(selectedPart)"
                 :deletable="canRemovePart(selectedPart)"
                 :device-owner="meta.personName(form.owner_id)"
+                :owner-locked="partOwnerLocked(selectedPart)"
+                :locked-owner="savedPartOwner(selectedPart)"
                 @remove="removePart(selectedPart)"
                 @swap="openSwap(selectedPart)"
               />
@@ -317,6 +319,7 @@ import DevicePartPanel from '@/components/DevicePartPanel.vue'
 import MediaGallery from '@/components/MediaGallery.vue'
 import MoneyInput from '@/components/MoneyInput.vue'
 import OwnerSelect from '@/components/OwnerSelect.vue'
+import { useAuthStore } from '@/stores/auth'
 import SwapDialog from '@/components/SwapDialog.vue'
 import SwapHistory from '@/components/SwapHistory.vue'
 import PoolBreakdown from '@/components/PoolBreakdown.vue'
@@ -338,6 +341,23 @@ const meta = useMetaStore()
 // 与显卡详情页同一套：保存的返回值只用来刷新展示部分，绝不回灌 form——请求往返的
 // 那几百毫秒里用户敲的字会被覆盖掉。
 const device = ref(null)
+const auth = useAuthStore()
+// 归属人锁不锁按上次保存的值判断：自己刚把归属改给别人，存完了也还能再改回来
+const ownerLocked = computed(() => !!device.value && !auth.canChangeOwner(device.value.owner_id, device.value.owner_set_by))
+// 部件自己没填归属人 = 跟随整机，此时实际归谁、谁改的都看整机那两列（同后端 _part_owner_set_by）。
+// 还没存过的部件谁都能填
+function savedPartOwner(part) {
+  const saved = part.id ? device.value?.parts?.find((p) => p.id === part.id) : null
+  if (!saved) return null
+  return saved.owner_id || device.value?.owner_id || null
+}
+function partOwnerLocked(part) {
+  const saved = part.id ? device.value?.parts?.find((p) => p.id === part.id) : null
+  if (!saved) return false
+  return saved.owner_id
+    ? !auth.canChangeOwner(saved.owner_id, saved.owner_set_by)
+    : !auth.canChangeOwner(device.value.owner_id, device.value.owner_set_by)
+}
 const loading = ref(false)
 const hostingConfigured = ref(true)
 // 标签页卡当前停在哪一页。默认「部件」：基本信息和购入都常驻在上面，打开一台机器

@@ -157,8 +157,9 @@ def _summary(info: item_import.ItemInfo, buy: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# 导入建的是正式行，归属人默认是导入的人（规则见 people 模块文档），资金池随之从他的池里扣
 @router.post("/card")
-def import_card(payload: ImportPayload):
+def import_card(payload: ImportPayload, claims: dict = Depends(require_auth)):
     info = _fetch(payload.url)
     _reject_duplicate("cards", info)
     buy = _purchase(info)
@@ -167,10 +168,11 @@ def import_card(payload: ImportPayload):
     card_id = db.insert(
         "INSERT INTO cards (mgmt_no, source_platform, seller, item_url, note, "
         " purchase_date, purchase_amount, purchase_currency, purchase_fx_rate, purchase_fx_date, "
-        " status, is_draft) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, 'JPY', %s, %s, 'purchased', 0)",
+        " status, is_draft, owner_id, owner_set_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, 'JPY', %s, %s, 'purchased', 0, %s, %s)",
         (mgmt_no, _ensure_platform(info.platform), info.seller[:128] or None, info.url, note,
-         buy["purchase_date"], buy["purchase_amount"], buy["purchase_fx_rate"], buy["purchase_fx_date"]),
+         buy["purchase_date"], buy["purchase_amount"], buy["purchase_fx_rate"], buy["purchase_fx_date"],
+         claims["user_id"], claims["user_id"]),
     )
     cards.log_status(card_id, None, "purchased", "从商品页导入")
     funds.sync_card_and_rebuild(card_id)
@@ -180,7 +182,7 @@ def import_card(payload: ImportPayload):
 
 
 @router.post("/device")
-def import_device(payload: ImportPayload):
+def import_device(payload: ImportPayload, claims: dict = Depends(require_auth)):
     info = _fetch(payload.url)
     _reject_duplicate("devices", info)
     buy = _purchase(info)
@@ -188,11 +190,12 @@ def import_device(payload: ImportPayload):
     device_id = db.insert(
         "INSERT INTO devices (mgmt_no, title, source_platform, seller, item_url, note, "
         " purchase_date, purchase_amount, purchase_currency, purchase_fx_rate, purchase_fx_date, "
-        " status, is_draft) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'JPY', %s, %s, 'purchased', 0)",
+        " status, is_draft, owner_id, owner_set_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'JPY', %s, %s, 'purchased', 0, %s, %s)",
         (mgmt_no, info.title[:_DEVICE_TITLE_MAX], _ensure_platform(info.platform),
          info.seller[:128] or None, info.url, buy["breakdown"] or None,
-         buy["purchase_date"], buy["purchase_amount"], buy["purchase_fx_rate"], buy["purchase_fx_date"]),
+         buy["purchase_date"], buy["purchase_amount"], buy["purchase_fx_rate"], buy["purchase_fx_date"],
+         claims["user_id"], claims["user_id"]),
     )
     devices.log_status(device_id, None, "purchased", "从商品页导入")
     funds.sync_device_and_rebuild(device_id)

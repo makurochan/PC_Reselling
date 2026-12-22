@@ -480,7 +480,8 @@ export default {
     label: '归属人',
     none: '未指定',
     followDevice: '跟随整机',
-    followDeviceOf: '跟随整机（{name}）'
+    followDeviceOf: '跟随整机（{name}）',
+    locked: '归属于 {name}，只有本人或把归属改成 TA 的人能修改'
   },
   swap: {
     action: '置换',
