@@ -64,30 +64,43 @@
           <el-empty v-else :description="t('common.noData')" :image-size="80" />
         </el-card>
 
-        <!-- 两个金额框哪边都能输，另一边跟着算 -->
+        <!-- 两个金额框哪边都能输，另一边跟着算。汇率不给选也不给改：一律按最新的今日汇率
+             （与顶部那个大数是同一个），夹在两个框中间标出来，出处放在卡片标题右边 -->
         <el-card shadow="never" class="calc-card">
           <template #header>
-            <div class="card-head"><span>{{ t('fx.calc') }}</span></div>
+            <div class="card-head">
+              <span>{{ t('fx.calc') }}</span>
+              <small v-if="today" class="pcr-dim calc-src">
+                {{ today.rate_date.slice(5) }} · {{ sourceLabel(today.source) }}<template v-if="today.stale"> {{ t('fx.stale', { date: today.rate_date }) }}</template>
+              </small>
+            </div>
           </template>
           <div class="amt">
             <span class="amt-cur">JPY</span>
             <el-input-number v-model="calcJpy" :min="0" :precision="0" :controls="false" inputmode="numeric"
-              :placeholder="t('currency.JPY_short')" class="amt-input" @input="onCalc('jpy', $event)" />
+              placeholder="0" class="amt-input" @input="onCalc('jpy', $event)" />
           </div>
-          <div class="amt-swap"><el-icon><Sort /></el-icon></div>
+          <div class="amt-rate">
+            <span class="amt-rate-pill pcr-mono">
+              <el-icon><Sort /></el-icon>
+              {{ RATE_UNIT }} {{ t('currency.JPY_short') }} = <b>{{ today ? formatRate(today.rate) : '—' }}</b> {{ t('currency.CNY_short') }}
+            </span>
+          </div>
           <div class="amt">
             <span class="amt-cur amt-cur--cny">CNY</span>
             <el-input-number v-model="calcCny" :min="0" :precision="2" :controls="false" inputmode="decimal"
-              :placeholder="t('currency.CNY_short')" class="amt-input" @input="onCalc('cny', $event)" />
+              placeholder="0" class="amt-input" @input="onCalc('cny', $event)" />
           </div>
 
-          <!-- 汇率不给选也不给改：一律按最新的今日汇率（与顶部那个大数是同一个），这里只标出用的是哪个 -->
-          <div class="calc-rate">
-            <span class="calc-label">{{ t('fx.calcRate', { unit: RATE_UNIT }) }}</span>
-            <b class="calc-rate-value pcr-mono">{{ today ? formatRate(today.rate) : '—' }}</b>
-            <div v-if="today" class="calc-hint pcr-dim">
-              {{ today.rate_date }} · {{ sourceLabel(today.source) }}
-              <template v-if="today.stale"> {{ t('fx.stale', { date: today.rate_date }) }}</template>
+          <!-- 常用金额速查：看一眼就知道几个整数价位折多少，点一行把它填进上面的日元框 -->
+          <div class="quick">
+            <div class="quick-head">{{ t('fx.calcQuick') }}</div>
+            <div class="quick-list">
+              <button v-for="r in quickRows" :key="r.jpy" type="button" class="quick-row"
+                :class="{ 'is-on': calcJpy === r.jpy }" @click="pickQuick(r.jpy)">
+                <span class="pcr-mono quick-jpy">{{ jpy(r.jpy) }}</span>
+                <span class="pcr-mono quick-cny">{{ r.cny == null ? '—' : cny(r.cny) }}</span>
+              </button>
             </div>
           </div>
         </el-card>
@@ -253,7 +266,7 @@ import { Connection, Download, Plus, Sort, Tickets, TrendCharts } from '@element
 import { ElMessageBox } from 'element-plus'
 import { fxApi } from '@/api'
 import { ElMessage } from '@/utils/notify'
-import { RATE_UNIT, formatRate, inverseRate } from '@/utils/format'
+import { RATE_UNIT, cny, formatRate, inverseRate, jpy } from '@/utils/format'
 import { INK, tooltipStyle } from '@/utils/chartTheme.js'
 import EChart from '@/components/EChart.vue'
 import { useIsMobile, useIsTouch } from '@/composables/useIsMobile'
@@ -437,6 +450,17 @@ function onCalc(side, value) {
   recalc()
 }
 
+// 速查表的几个价位：二手显卡 / 部件常见的成交区间
+const QUICK_JPY = [1000, 5000, 10000, 30000, 50000, 100000]
+const quickRows = computed(() => {
+  const rate = Number(today.value?.rate)
+  return QUICK_JPY.map((v) => ({ jpy: v, cny: rate > 0 ? Math.round(v * rate / RATE_UNIT * 100) / 100 : null }))
+})
+
+function pickQuick(value) {
+  onCalc('jpy', value)
+}
+
 function recalc() {
   const rate = Number(today.value?.rate)
   const valid = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v))
@@ -454,7 +478,7 @@ function recalc() {
 // 少给一项的表现是深色卡片上出现一个白底提示框、或者一排几乎看不见的灰色刻度。
 // 走势图的区间，顶部那几格高 / 低 / 涨跌也按它算（就是图上这段线，不另外请求）
 const TREND_RANGES = [7, 30, 90]
-const trendDays = ref(30)
+const trendDays = ref(7)
 const trendStats = computed(() => {
   const rates = trend.value.map((p) => p.rate)
   if (!rates.length) return null
@@ -630,12 +654,48 @@ onMounted(() => { loadAll(); loadQuotes(); loadKeys() })
   font-variant-numeric: tabular-nums;
   color: var(--pcr-text);
 }
-.amt-swap { display: flex; justify-content: center; padding: 6px 0; color: var(--pcr-text-dim); font-size: 16px; }
+/* 两个金额框中间那颗药丸就是换算用的汇率，左右两条细线把它和上下两个框连成一组 */
+.amt-rate { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+.amt-rate::before, .amt-rate::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--pcr-border); }
+.amt-rate-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--pcr-text-dim);
+  background: rgba(91, 140, 255, 0.1);
+  border: 1px solid rgba(91, 140, 255, 0.28);
+}
+.amt-rate-pill b { color: var(--pcr-accent); font-size: 14px; font-weight: 600; }
+.amt-rate-pill .el-icon { color: var(--pcr-accent); }
+.calc-src { font-size: 12px; }
 
-.calc-rate { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--pcr-border); }
-.calc-label { display: block; color: var(--pcr-text-dim); font-size: 12px; margin-bottom: 4px; }
-.calc-rate-value { font-size: 18px; font-weight: 500; color: var(--pcr-text); }
-.calc-hint { margin-top: 4px; font-size: 12px; }
+/* 卡片跟左边的图等高，速查表吃掉剩下的高度、放不下就在里面滚 */
+.calc-card { display: flex; flex-direction: column; }
+.calc-card :deep(.el-card__body) { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.quick { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin-top: 16px; }
+.quick-head { font-size: 12px; color: var(--pcr-text-dim); margin-bottom: 6px; }
+.quick-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.quick-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.quick-row:nth-child(odd) { background: rgba(255, 255, 255, 0.02); }
+.quick-row:hover, .quick-row.is-on { background: rgba(91, 140, 255, 0.12); }
+.quick-jpy { color: #f5a623; }
+.quick-cny { color: var(--pcr-text); }
 
 /* 设置：四格横排，窄了自动折行；开关格是「说明 —— 开关」左右排 */
 .config-card { margin-top: 16px; }

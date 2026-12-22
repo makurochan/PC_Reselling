@@ -576,7 +576,7 @@ export default {
     rangeChange: 'Change',
     rangeDays: '{n}d',
     calc: 'Converter',
-    calcRate: 'Rate (per {unit} JPY)',
+    calcQuick: 'Quick amounts',
     stale: '(carried from {date})',
     schedule: 'Fetch BOC rates hourly',
     scheduleHint: 'BOC does not publish past rates, so a missed hour is gone for good. Every fetched row is kept permanently.',

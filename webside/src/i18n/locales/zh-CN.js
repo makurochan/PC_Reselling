@@ -576,7 +576,7 @@ export default {
     rangeChange: '涨跌',
     rangeDays: '近 {n} 天',
     calc: '汇率计算器',
-    calcRate: '汇率（每 {unit} 日元）',
+    calcQuick: '常用金额',
     stale: '（回退自 {date}）',
     schedule: '每小时获取中行牌价',
     scheduleHint: '中行不公开历史牌价，错过就拿不到了；抓到的整行永久保存',
