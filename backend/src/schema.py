@@ -966,6 +966,31 @@ _TABLES: List[Tuple[str, str]] = [
           COMMENT='对外接口按天的调用计数，一个密钥一天一行'
         """,
     ),
+    (
+        "buyback_prices",
+        """
+        CREATE TABLE IF NOT EXISTS buyback_prices (
+            id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            source        VARCHAR(16) NOT NULL DEFAULT 'cdgpu',
+            model         VARCHAR(80) NOT NULL COMMENT '归一化的型号键（大写、去空格符号，带显存），认同一个型号只看它',
+            name          VARCHAR(80) NOT NULL COMMENT '对方原样给的型号名，如 RTX4090D',
+            vram          VARCHAR(16) NULL,
+            category      VARCHAR(16) NULL COMMENT '对方的分类：gaming / ai',
+            price_text    VARCHAR(32) NOT NULL COMMENT '原样的报价，8xxx 这种带 x 的是下限',
+            price         DECIMAL(12,2) NULL COMMENT '人民币，x 按 0 计；解析不出为 NULL',
+            is_floor      TINYINT(1) NOT NULL DEFAULT 0 COMMENT '报价带 x，页面上显示「起」',
+            trend         VARCHAR(16) NULL,
+            valid_until   DATE NULL COMMENT '对方标的有效期（北京日期），最近一次看到时的值',
+            first_seen_at DATETIME NOT NULL COMMENT '第一次抓到这个价的时间',
+            last_seen_at  DATETIME NOT NULL COMMENT '最后一次抓到这个价的时间；同一次抓取写同一个值',
+            PRIMARY KEY (id),
+            KEY idx_buyback_model (source, model, id),
+            KEY idx_buyback_seen (source, last_seen_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='显卡回收参考价（cdgpu.cn 看板），定时抓取、**永久保存**。一行是一个型号的一段价：
+                   价没变只推 last_seen_at，变了才插新行。对方只公开当天的报价，历史全靠这张表'
+        """,
+    ),
 ]
 
 

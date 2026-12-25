@@ -211,6 +211,14 @@ export const optionsApi = {
   usedBrands: () => http.get('/options/used-brands')
 }
 
+// 显卡回收参考价（cdgpu.cn 看板），后端定时抓取，规则见 backend/src/buyback.py
+export const buybackApi = {
+  board: () => http.get('/buyback/board'),
+  history: (model) => http.get('/buyback/history', { params: { model } }),
+  setConfig: (params) => http.put('/buyback/config', null, { params }),
+  fetch: () => http.post('/buyback/fetch')
+}
+
 export const dashboardApi = {
   summary: (params) => http.get('/dashboard/summary', { params }),
   recent: (params) => http.get('/dashboard/recent', { params }),

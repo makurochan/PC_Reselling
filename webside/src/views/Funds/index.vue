@@ -41,6 +41,10 @@
               <el-icon class="warn-icon"><WarningFilled /></el-icon>
             </el-tooltip>
             <span class="person-share pcr-mono" :title="t('funds.share')">{{ percent(row.share) }}</span>
+            <!-- 点卡片是筛选，计算器按钮要 stop，别顺手把筛选也切了 -->
+            <el-tooltip :content="t('funds.settleCalc')">
+              <el-button class="calc-btn" link :icon="Money" @click.stop="openSettle(row)" />
+            </el-tooltip>
           </div>
           <div class="person-balance">
             <span class="pcr-dim">{{ t('funds.remaining') }}</span>
@@ -344,6 +348,39 @@
       </template>
     </el-dialog>
 
+    <!-- 出资人结算计算器：按这个人池里剩下那些日元的平均换汇价（剩余金额汇率）折人民币。
+         只是算给人看的，不落库、不动账；默认填好他的全部剩余，改日元或人民币哪边都行 -->
+    <el-dialog v-model="settleVisible" :title="t('funds.settleCalc')" width="420px">
+      <template v-if="settleRow">
+        <div class="settle-who">
+          <el-tag size="small" :type="settleRow.name ? 'primary' : 'info'" effect="plain">
+            {{ settleRow.name || t('funds.noContributor') }}
+          </el-tag>
+          <el-tooltip v-if="settleRow.incomplete" :content="t('funds.rateMissingTag')">
+            <el-icon class="warn-icon"><WarningFilled /></el-icon>
+          </el-tooltip>
+        </div>
+        <div class="settle-sum">
+          <div><span>{{ t('funds.remaining') }}</span>
+            <b class="pcr-mono" :class="{ 'is-owed': settleRow.remaining < 0 }">{{ jpy(settleRow.remaining) }}</b></div>
+          <div><span>{{ t('funds.remainingRate') }}</span>
+            <b class="pcr-mono">{{ settleRow.remaining_rate ? formatRate(settleRow.remaining_rate) : '—' }}</b></div>
+          <div><span>{{ t('funds.remainingCny') }}</span>
+            <b class="pcr-mono">{{ cny(settleRow.remaining_cny) }}</b></div>
+        </div>
+        <el-alert v-if="!settleRow.remaining_rate" type="info" :closable="false" show-icon class="mb"
+          :title="t('funds.settleNoRate')" />
+        <FxConverter v-model:jpy="settleJpy" :rate="settleRow.remaining_rate" />
+        <div class="settle-actions">
+          <el-button size="small" :disabled="!(settleRow.remaining > 0)" @click="settleJpy = settleRow.remaining">
+            {{ t('funds.settleAll') }}
+          </el-button>
+          <el-button size="small" @click="settleJpy = null">{{ t('funds.settleClear') }}</el-button>
+        </div>
+        <div class="fx-hint settle-hint">{{ t('funds.settleHint') }}</div>
+      </template>
+    </el-dialog>
+
     <!-- 手工支出弹窗 -->
     <el-dialog v-model="drawVisible" :title="drawForm.id ? t('funds.editDraw') : t('funds.addDraw')" width="440px">
       <el-form :model="drawForm" label-position="top">
@@ -372,7 +409,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { EditPen, Lock, Minus, Plus, WarningFilled } from '@element-plus/icons-vue'
+import { EditPen, Lock, Minus, Money, Plus, WarningFilled } from '@element-plus/icons-vue'
 import { fundsApi, fxApi } from '@/api'
 import { ElMessage } from '@/utils/notify'
 import { RATE_UNIT, cny, formatMoney, formatRate, inverseRate } from '@/utils/format'
@@ -380,6 +417,7 @@ import { useMetaStore } from '@/stores/meta'
 import { useAuthStore } from '@/stores/auth'
 import OwnerSelect from '@/components/OwnerSelect.vue'
 import StatCard from '@/components/StatCard.vue'
+import FxConverter from '@/components/FxConverter.vue'
 import { useIsCompact, useIsTouch } from '@/composables/useIsMobile'
 
 const { t } = useI18n()
@@ -442,6 +480,22 @@ function remainPct(row) {
 }
 function batchRemainPct(row) {
   return row.amount ? Math.min(100, Math.max(0, row.remaining_amount / row.amount * 100)) : 0
+}
+
+// ── 出资人结算计算器 ────────────────────────────────────────────────────
+// 汇率用这个人的「剩余金额汇率」（后端 funds._remaining_rate）：结算的是他池里还没花掉的那些
+// 日元，它们是按什么价换进来的就按什么价折回去，早被 FIFO 吃完的批次与之无关。
+// 记的是 id 不是那一行：弹窗开着时存了注资，apply() 换掉了整个列表，按 id 现找才是新数。
+const settleVisible = ref(false)
+const settleId = ref(null)
+const settleJpy = ref(null)
+const settleRow = computed(() => contributors.value.find((c) => ckey(c.id) === settleId.value) || null)
+
+function openSettle(row) {
+  settleId.value = ckey(row.id)
+  // 默认就是「把他的剩余全部结掉」；欠款（余额为负）没有批次汇率可折，留空让人自己填
+  settleJpy.value = row.remaining > 0 ? row.remaining : null
+  settleVisible.value = true
 }
 
 const ledgerTab = ref('injections')
@@ -687,6 +741,26 @@ onMounted(() => {
 .person-head { display: flex; align-items: center; gap: 6px; }
 .warn-icon { color: #e6a23c; }
 .person-share { margin-left: auto; font-size: 13px; color: var(--pcr-text-dim); }
+.calc-btn.el-button { margin-left: 2px; font-size: 16px; color: var(--pcr-text-dim); }
+.calc-btn.el-button:hover { color: var(--pcr-accent); }
+
+/* ── 结算计算器弹窗 ── */
+.settle-who { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.settle-sum {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--pcr-border);
+  border-radius: 8px;
+}
+.settle-sum > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.settle-sum span { font-size: 11px; color: #8a94a6; }
+.settle-sum b { font-size: 14px; font-weight: 600; color: var(--pcr-text); overflow-wrap: anywhere; }
+.settle-sum b.is-owed { color: var(--pcr-loss); }
+.settle-actions { display: flex; gap: 8px; margin-top: 12px; }
+.settle-hint { margin: 12px 0 0; }
 .person-balance { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .person-balance span { font-size: 12px; }
 .person-balance b { font-size: 20px; font-weight: 700; color: var(--pcr-text); overflow-wrap: anywhere; }

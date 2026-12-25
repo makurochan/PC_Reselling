@@ -9,6 +9,7 @@ from fastapi import APIRouter
 
 from src.api import (
     auth_api,
+    buyback_api,
     cards_api,
     dashboard_api,
     devices_api,
@@ -36,6 +37,7 @@ router.include_router(inventory_api.router)
 router.include_router(media_api.router)
 router.include_router(import_api.router)
 router.include_router(fx_api.router)
+router.include_router(buyback_api.router)
 router.include_router(funds_api.router)
 router.include_router(swaps_api.router)
 router.include_router(packages_api.router)

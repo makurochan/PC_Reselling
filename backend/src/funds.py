@@ -749,11 +749,14 @@ def _remaining_rate(rows: List[Dict[str, Any]]) -> Optional[float]:
     成本算」已经没有任何影响，留在平均里只会把数字拖向一个过时的价。现金注资与出售回流
     也算在内——它们同样躺在池里、同样会被下一笔扣款吃到。缺汇率的批次两边都不计，
     当 0 计入会把这个价算低。批次的剩余永远 ≥ 0，欠款不在这里减（它没有批次汇率）。
+
+    保留 8 位（与 fx_rate 列同精度），页面上照常显示 4 位：资金池页的结算计算器拿它乘剩余
+    日元，只留 4 位的话一百万日元能差出几毛钱，和「剩余折人民币」对不上。
     """
     priced = [r for r in rows if r["fx_rate"] is not None and (r["remaining_amount"] or 0) > 0]
     jpy = sum(r["remaining_amount"] for r in priced)
     cny = sum(r["remaining_cny"] or 0 for r in priced)
-    return round(cny / jpy * RATE_UNIT, 4) if jpy and cny else None
+    return round(cny / jpy * RATE_UNIT, 8) if jpy and cny else None
 
 
 def contributor_totals() -> List[Dict[str, Any]]:

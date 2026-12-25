@@ -8,7 +8,7 @@ PC Reselling Manager：管理从雅虎拍卖 / 煤炉购入、在中国出售的
 **业务规则的权威说明在各领域模块的模块 docstring 里**，改逻辑前先读对应的那一份：
 [cards.py](backend/src/cards.py)（汇率口径与金额换算）、[devices.py](backend/src/devices.py)（整机一进多出）、
 [funds.py](backend/src/funds.py)（资金池 FIFO 分摊）、[fx/service.py](backend/src/fx/service.py)（今天用中行实时牌价、历史用欧洲央行）、
-[api/inventory_api.py](backend/src/api/inventory_api.py)（合并列表）、[api/packages_api.py](backend/src/api/packages_api.py)（包裹打包，回款不改卡的状态）、[api/paybacks_api.py](backend/src/api/paybacks_api.py)（回款对账：按买家滚欠款余额、银行卡）、[catalog.py](backend/src/catalog.py)（品牌型号字典与预计利润）、[schema.py](backend/src/schema.py) 顶部（状态流转与全部枚举）。
+[api/inventory_api.py](backend/src/api/inventory_api.py)（合并列表）、[api/packages_api.py](backend/src/api/packages_api.py)（包裹打包，回款不改卡的状态）、[api/paybacks_api.py](backend/src/api/paybacks_api.py)（回款对账：按买家滚欠款余额、银行卡）、[catalog.py](backend/src/catalog.py)（品牌型号字典与预计利润）、[buyback.py](backend/src/buyback.py)（回收行情抓取与存法）、[schema.py](backend/src/schema.py) 顶部（状态流转与全部枚举）。
 本文件补充的是这些 docstring 之外的东西——命令、跨文件的结构约定、以及容易踩的坑。
 
 代码与注释一律中文，docstring 解释**为什么这么做**而不是复述代码做了什么，新增代码保持同一风格。
@@ -156,11 +156,21 @@ exe 所在目录必须可写，别放进 Program Files。也不用 onedir，发�
 
 ### 中行牌价定时抓取
 
-中行只公开实时牌价（历史查询要过验证码），所以 `fx/scheduler.py` 起一条后台线程每小时抓一次，
+中行只公开实时牌价（历史查询要过验证码），所以 `fx/scheduler.py` 起一条后台线程（`periodic.PeriodicJob`）每小时抓一次，
 整行五列存进 `fx_quotes`，**永久保存、不写任何清理逻辑**——错过的钟点再也拿不回来。线程跟着
 `main.py` 的 lifespan 起停，开关是 `app_settings` 的 `fx_boc_schedule`（汇率页上的开关），
 下一次的时间按库里最后一次 `fetched_at` 算，所以重启不会每次都抓一遍。同一次抓取还用
 INSERT IGNORE 补发布当天的 `fx_rates` 日价（一天以第一次取到的为准，不覆盖）。
+
+### 回收行情（cdgpu.cn 看板）
+
+「回收行情」页（`views/Buyback`）显示 cdgpu.cn 的显卡回收参考价，后台每小时抓一次 `/api/prices`，
+存进 `buyback_prices`、**永久保存**（对方只公开当天报价）。一行是一个型号的一段价：价没变只推
+`last_seen_at`，变了才插新行。这是店家的**收货价**，不往品牌型号字典的预计售价里写。规则在 `buyback.py` 的 docstring。
+
+两个定时任务（中行牌价、回收行情）的循环是同一份 `src/periodic.PeriodicJob`（按库里最后一次的时间排期、
+开关存 `app_settings`、失败 10 分钟后重试），**别再为新的定时任务抄一份循环**，新建一个 `PeriodicJob`
+并在 `main.py` 的 lifespan 里起停即可。
 
 ### 资金池是全量派生数据
 

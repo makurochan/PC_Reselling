@@ -96,11 +96,14 @@ async def lifespan(app: FastAPI):
         log.error("请检查 conf.ini 的 [mysql] 配置，修好后访问 /api/v1/system/database/reconnect 重连")
 
     # 库没连上也照样起：线程自己每 10 分钟重试，库修好重连之后不用重启就接上了
+    from src import buyback
     from src.fx import scheduler as fx_scheduler
 
     fx_scheduler.start()
+    buyback.job.start("pcr-buyback-schedule")
     yield
     fx_scheduler.stop()
+    buyback.job.stop()
     from src import db
 
     db.reset_pool()

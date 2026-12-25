@@ -75,29 +75,7 @@
               </small>
             </div>
           </template>
-          <!-- 日元按「万 + 零头」分两格输，照着「117万1500」的念法填：前一格是万，后一格是万以下的
-               日元原数（不再乘一千）。零头那格空着就只按万算 -->
-          <div class="amt">
-            <span class="amt-cur">JPY</span>
-            <el-input-number v-model="calcWan" :min="0" :controls="false" inputmode="decimal"
-              placeholder="0" class="amt-input" @input="onJpyPart('wan', $event)" />
-            <span class="amt-unit">{{ t('fx.unitWan') }}</span>
-            <el-input-number v-model="calcRest" :min="0" :precision="0" :controls="false" inputmode="numeric"
-              placeholder="0" class="amt-input amt-input--rest" @input="onJpyPart('rest', $event)" />
-            <span class="amt-unit">{{ t('fx.unitYen') }}</span>
-          </div>
-          <div class="amt-total pcr-mono">{{ calcJpy == null ? '' : jpy(calcJpy) }}</div>
-          <div class="amt-rate">
-            <span class="amt-rate-pill pcr-mono">
-              <el-icon><Sort /></el-icon>
-              {{ RATE_UNIT }} {{ t('currency.JPY_short') }} = <b>{{ today ? formatRate(today.rate) : '—' }}</b> {{ t('currency.CNY_short') }}
-            </span>
-          </div>
-          <div class="amt">
-            <span class="amt-cur amt-cur--cny">CNY</span>
-            <el-input-number v-model="calcCny" :min="0" :precision="2" :controls="false" inputmode="decimal"
-              placeholder="0" class="amt-input" @input="onCny" />
-          </div>
+          <FxConverter v-model:jpy="calcJpy" :rate="today ? Number(today.rate) : null" />
 
           <!-- 常用金额速查：看一眼就知道几个整数价位折多少，点一行把它填进上面的日元框 -->
           <div class="quick">
@@ -269,13 +247,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Connection, Download, Plus, Sort, Tickets, TrendCharts } from '@element-plus/icons-vue'
+import { Connection, Download, Plus, Tickets, TrendCharts } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { fxApi } from '@/api'
 import { ElMessage } from '@/utils/notify'
 import { RATE_UNIT, cny, formatRate, inverseRate, jpy } from '@/utils/format'
 import { INK, tooltipStyle } from '@/utils/chartTheme.js'
 import EChart from '@/components/EChart.vue'
+import FxConverter from '@/components/FxConverter.vue'
 import { useIsMobile, useIsTouch } from '@/composables/useIsMobile'
 import { useAuthStore } from '@/stores/auth'
 
@@ -442,49 +421,9 @@ async function removeKey(row) {
 }
 
 // ── 汇率计算器 ────────────────────────────────────────────────────────
-// 只是给人随手换算的，不落库、不参与任何账。口径与全站一致：日元 × rate ÷ RATE_UNIT，
-// rate 一律是最新的今日汇率（today），不给选日期也不给手改。
-// 记住最后改的是哪一边：汇率刷新时从那一边重算另一边，否则输进去的数会被反算回来、
-// 被取整吃掉零头（日元没有小数，人民币两位）。
-// 日元框拆成「万」「零头」两格，calcJpy 是两格合起来的总数（换算、速查表高亮都认它）。
-// 零头是万以下的日元原数，直接加、不乘一千（117 万 + 1500 = 1,171,500）。
-// 两格都空才算没输；只填了万就按万算，零头空着当 0。
-const calcWan = ref(null)
-const calcRest = ref(null)
+// 换算本身在 FxConverter 里（与资金池的出资人计算器共用），这里只管汇率一律是最新的
+// 今日汇率（today），不给选日期也不给手改。calcJpy 是计算器里的日元总数，速查表高亮认它。
 const calcJpy = ref(null)
-const calcCny = ref(null)
-let calcFrom = 'jpy'
-
-const filled = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v))
-
-// el-input-number 的 @input 在敲字时就触发（v-model 要等失焦），换算要跟着手走
-function onJpyPart(part, value) {
-  calcFrom = 'jpy'
-  if (part === 'wan') calcWan.value = value
-  else calcRest.value = value
-  calcJpy.value = filled(calcWan.value) || filled(calcRest.value)
-    ? Math.round((Number(calcWan.value) || 0) * 10000 + (Number(calcRest.value) || 0)) : null
-  recalc()
-}
-
-function onCny(value) {
-  calcFrom = 'cny'
-  calcCny.value = value
-  recalc()
-}
-
-// 反过来由人民币算出日元时，拆回两格：万取整数，万以下的放进零头。
-// 不满一万时万那格留空，与「只填零头」是同一个样子
-function splitJpy(value) {
-  if (value == null) {
-    calcWan.value = calcRest.value = null
-    return
-  }
-  const wan = Math.floor(value / 10000)
-  const rest = value - wan * 10000
-  calcWan.value = wan || !rest ? wan : null
-  calcRest.value = rest || null
-}
 
 // 速查表的几个价位：二手显卡 / 部件常见的成交区间
 const QUICK_JPY = [1000, 5000, 10000, 30000, 50000, 100000]
@@ -494,22 +433,7 @@ const quickRows = computed(() => {
 })
 
 function pickQuick(value) {
-  calcFrom = 'jpy'
   calcJpy.value = value
-  splitJpy(value)
-  recalc()
-}
-
-function recalc() {
-  const rate = Number(today.value?.rate)
-  if (calcFrom === 'jpy') {
-    calcCny.value = filled(calcJpy.value) && rate > 0
-      ? Math.round(Number(calcJpy.value) * rate / RATE_UNIT * 100) / 100 : null
-  } else {
-    calcJpy.value = filled(calcCny.value) && rate > 0
-      ? Math.round(Number(calcCny.value) * RATE_UNIT / rate) : null
-    splitJpy(calcJpy.value)
-  }
 }
 
 // 文字色、轴标签色、提示框底色都显式给全，不靠 echarts 自带的 'dark' 主题——
@@ -601,7 +525,6 @@ async function loadAll() {
       loadTrend()
     ])
     today.value = tRate
-    recalc()
     config.value = cfg
   } finally {
     loading.value = false
@@ -690,64 +613,6 @@ onMounted(() => { loadAll(); loadQuotes(); loadKeys() })
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 24px; }
 .head-note { margin-left: 8px; font-size: 12px; }
 
-/* 计算器：两个金额框是这张卡的主角，做大；汇率与日期收在下面一行 */
-.amt {
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--pcr-border);
-  border-radius: 8px;
-  background: var(--pcr-bg);
-  overflow: hidden;
-  transition: border-color 0.15s;
-}
-.amt:focus-within { border-color: var(--pcr-accent); }
-.amt-cur {
-  flex: none;
-  width: 56px;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  color: #f5a623;
-  background: rgba(245, 166, 35, 0.08);
-  border-right: 1px solid var(--pcr-border);
-}
-.amt-cur--cny { color: #4ade80; background: rgba(74, 222, 128, 0.08); }
-.amt-input { flex: 1 1 auto; width: auto !important; min-width: 0; }
-/* 万 / 零头 两格之间一条竖线隔开，单位字跟在各自的数后面 */
-.amt-input--rest { border-left: 1px solid var(--pcr-border); }
-.amt-unit { flex: none; padding-right: 12px; font-size: 14px; color: var(--pcr-text-dim); }
-.amt-input + .amt-unit { margin-left: -8px; }
-.amt-total { min-height: 18px; margin-top: 4px; text-align: right; font-size: 12px; color: #f5a623; }
-.amt-input :deep(.el-input__wrapper) { box-shadow: none !important; background: transparent; padding: 0 14px; }
-.amt-input :deep(.el-input__inner) {
-  height: 48px;
-  text-align: right;
-  font-size: 22px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--pcr-text);
-}
-/* 两个金额框中间那颗药丸就是换算用的汇率，左右两条细线把它和上下两个框连成一组 */
-.amt-rate { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
-.amt-rate::before, .amt-rate::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--pcr-border); }
-.amt-rate-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--pcr-text-dim);
-  background: rgba(91, 140, 255, 0.1);
-  border: 1px solid rgba(91, 140, 255, 0.28);
-}
-.amt-rate-pill b { color: var(--pcr-accent); font-size: 14px; font-weight: 600; }
-.amt-rate-pill .el-icon { color: var(--pcr-accent); }
 .calc-src { font-size: 12px; }
 
 /* 卡片跟左边的图等高，速查表吃掉剩下的高度、放不下就在里面滚 */
