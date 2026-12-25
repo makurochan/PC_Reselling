@@ -10,7 +10,6 @@ export default {
     funds: '資金プール',
     fx: '為替レート',
     catalog: 'ブランド・モデル',
-    buyback: '買取相場',
     settings: 'システム設定'
   },
   common: {
@@ -336,6 +335,17 @@ export default {
     allCardsNote: '全件基準'
   },
   catalog: {
+    buybackBind: '相場連動',
+    buybackBindHint: '連動すると予想売価は買取相場の最新価格になり、取得のたびに更新されます。手入力するには解除してください',
+    buybackUnbound: '未連動',
+    priceLocked: '買取相場に連動中。解除すると手入力できます',
+    buybackBound: '連動しました。予想売価を相場に合わせて更新しました',
+    buybackUnboundDone: '連動を解除しました。予想売価は現在の値のまま手入力できます',
+    buybackAdded: 'モデル {name} を追加して相場に連動しました',
+    pinned: '上部固定',
+    pinnedHint: '登録時のモデル選択で先頭に表示',
+    selectable: '選択可',
+    selectableHint: 'オフにすると登録時のモデル選択に表示されません。登録済みの品物には影響しません',
     newSpec: '新しい容量（例：16GB）',
     specPriceHint: 'この型番・この容量 1 枚あたりの予想売価（人民元）',
     partNoSpecPrice: 'この型番 × 容量の予想売価が未設定のため、本体の予想利益ではこのパーツを 0 として計算します',
@@ -567,26 +577,17 @@ export default {
     earmark: "専用"
   },
   buyback: {
-    board: 'GPU 買取参考価格',
-    boardHint: '状態良好・未分解の買取価格（販売価格ではありません）',
-    models: '{n} モデル',
-    fetchedAt: '取得時刻 {time}',
-    never: 'まだ取得していません',
-    all: 'すべて',
-    series: { rtx50: 'RTX 50 シリーズ', rtx40: 'RTX 40 シリーズ', rtx30: 'RTX 30 シリーズ', other: 'その他', professional: 'プロ向け' },
-    search: 'モデルを検索',
+    addModel: 'モデルに追加',
+    boundHint: 'これらのモデルの予想売価はこのカードの価格に連動します',
+    title: '買取相場',
     colPrice: '買取参考価格',
-    colChange: '前回比',
+    new: '新規',
+    fetchedTime: '取得時刻',
     floor: '〜',
-    since: '{date} から',
     trend: { stable: '横ばい', up: '上昇', down: '下落' },
-    period: '期間',
-    schedule: '買取相場を毎時取得',
-    scheduleHint: '相手先は当日の価格しか公開しないため、取得した価格は永久保存します',
-    upstreamEmpty: '現在有効な価格がありません（{status}）。前回の内容を表示しています',
-    fetchDone: '{n} モデルを取得、{changed} 件の価格が変動',
-    empty: 'まだ買取相場を取得していません。「今すぐ取得」を押してください',
-    footnote: 'データ出典：cdgpu.cn。ブランド・状態・保証・検査結果により別途確認。「〜」は参考価格の下限。行をクリックで価格履歴。'
+    schedule: '{h} 時間ごとに自動取得',
+    lastEmpty: '前回の取得時は有効な価格なし（{status}）。ボードはそれ以前の取得を表示',
+    empty: 'まだ買取相場を取得していません。定期取得をお待ちください'
   },
   fx: {
     title: '為替レート',

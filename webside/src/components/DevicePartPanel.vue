@@ -127,7 +127,7 @@ const meta = useMetaStore()
 const { isTouch } = useIsTouch()
 
 const brandOptions = computed(() => meta.brandsOf(props.part.part_type))
-const modelOptions = computed(() => meta.modelsOf(props.part.part_type))
+const modelOptions = computed(() => meta.pickableModelsOf(props.part.part_type, props.part.model))
 // 这一类估不估预计售价（显卡与内存，见后端 schema.PRICED_CATEGORIES）
 const priced = computed(() => (meta.enums.priced_categories || []).includes(props.part.part_type))
 // 价由型号 × 规格一起定（内存），型号下拉上就不摆单价了——它没有单价

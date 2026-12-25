@@ -77,6 +77,14 @@ export const useMetaStore = defineStore('meta', () => {
   function modelsOf(category) {
     return models.value.filter((m) => m.category === category)
   }
+  // 录入下拉的候选：只列「可选」的，「置顶」的排最前（两个开关在「品牌型号」页拨，后端
+  // options_api._MODEL_COLUMNS）。current 是这件货上已经录着的型号：它被关成不可选之后也得
+  // 留在候选里，否则下拉里认不出当前值，看着像被清空了
+  function pickableModelsOf(category, current) {
+    const key = (v) => String(v ?? '').trim().toLowerCase()
+    const list = modelsOf(category).filter((m) => m.is_selectable !== false || (current && key(m.name) === key(current)))
+    return [...list.filter((m) => m.is_pinned), ...list.filter((m) => !m.is_pinned)]
+  }
 
   function specsOf(category) {
     return specs.value.filter((x) => x.category === category)
@@ -108,6 +116,6 @@ export const useMetaStore = defineStore('meta', () => {
   return {
     enums, brands, models, specs, specPrices, platforms, people, loaded,
     ensure, reload, reloadBrands, reloadModels, reloadSpecs, reloadPlatforms, reloadPeople, personName,
-    brandsOf, modelsOf, specsOf, isSpecPriced, expectedPriceOf
+    brandsOf, modelsOf, pickableModelsOf, specsOf, isSpecPriced, expectedPriceOf
   }
 })

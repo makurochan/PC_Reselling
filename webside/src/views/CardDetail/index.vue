@@ -324,7 +324,7 @@ const coverUrl = computed(() => {
 })
 
 const brands = computed(() => meta.brandsOf('gpu'))
-const models = computed(() => meta.modelsOf('gpu'))
+const models = computed(() => meta.pickableModelsOf('gpu', form.model))
 const { platforms } = usePlatforms()
 
 // 顶栏利润药丸的色调：赚了绿、亏了红，算不出来（缺汇率）或刚好持平不上色

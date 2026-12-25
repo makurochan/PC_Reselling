@@ -197,6 +197,10 @@ export const optionsApi = {
   createModel: (payload) => http.post('/options/models', payload),
   // 只改预计售价（名字不给改，理由见后端 src/catalog.py）
   updateModelPrice: (id, expectedPrice) => http.put(`/options/models/${id}`, { expected_price: expectedPrice }),
+  // 置顶 / 可选两个开关（只影响录入下拉，见 stores/meta.js 的 pickableModelsOf）
+  updateModelFlags: (id, flags) => http.put(`/options/models/${id}/flags`, flags),
+  // 绑定回收行情型号（null 解绑）：绑了预计售价自动跟着行情走，见后端 src/buyback.py
+  updateModelBinding: (id, buybackModel) => http.put(`/options/models/${id}/binding`, { buyback_model: buybackModel }),
   removeModel: (id) => http.delete(`/options/models/${id}`),
   // 规格字典（目前只有内存容量）与型号 × 规格的价表，见后端 src/catalog.py
   specs: () => http.get('/options/specs'),
@@ -215,8 +219,9 @@ export const optionsApi = {
 export const buybackApi = {
   board: () => http.get('/buyback/board'),
   history: (model) => http.get('/buyback/history', { params: { model } }),
-  setConfig: (params) => http.put('/buyback/config', null, { params }),
-  fetch: () => http.post('/buyback/fetch')
+  // 定时抓取的开关与状态，在「系统配置 → 回收行情」里
+  getConfig: () => http.get('/buyback/config'),
+  setConfig: (params) => http.put('/buyback/config', null, { params })
 }
 
 export const dashboardApi = {

@@ -116,6 +116,40 @@
           :row-class-name="rowClass" @sort-change="onSort">
           <el-table-column :label="t('catalog.modelName')" prop="name" min-width="160" sortable="custom"
             :fixed="specPriced ? 'left' : false" />
+          <!-- 置顶 / 可选：只管录入时型号下拉里排不排前面、出不出现（stores/meta.js 的 pickableModelsOf），
+               这张表照样列出全部。录入下拉只能选的是显卡（整机里别的部件是手填的），所以只在显卡下摆 -->
+          <template v-if="active === 'gpu'">
+            <!-- 绑定回收行情：绑了的预计售价自动取行情最新价、每次获取都会更新，价格框锁住（后端 src/buyback.py） -->
+            <el-table-column width="210">
+              <template #header>
+                <el-tooltip :content="t('catalog.buybackBindHint')"><span class="th-hint">{{ t('catalog.buybackBind') }}</span></el-tooltip>
+              </template>
+              <template #default="{ row }">
+                <el-select :model-value="row.buyback_model" size="small" clearable :placeholder="t('catalog.buybackUnbound')"
+                  :no-data-text="t('buyback.empty')" class="bind-select" @change="(v) => saveBinding(row, v)">
+                  <el-option v-for="o in buybackOptions" :key="o.value" :label="o.label" :value="o.value">
+                    <span>{{ o.label }}</span><span class="opt-price pcr-mono">{{ o.price }}</span>
+                  </el-option>
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column width="78" align="center">
+              <template #header>
+                <el-tooltip :content="t('catalog.pinnedHint')"><span class="th-hint">{{ t('catalog.pinned') }}</span></el-tooltip>
+              </template>
+              <template #default="{ row }">
+                <el-switch :model-value="row.is_pinned" size="small" @change="(v) => saveFlag(row, 'is_pinned', v)" />
+              </template>
+            </el-table-column>
+            <el-table-column width="78" align="center">
+              <template #header>
+                <el-tooltip :content="t('catalog.selectableHint')"><span class="th-hint">{{ t('catalog.selectable') }}</span></el-tooltip>
+              </template>
+              <template #default="{ row }">
+                <el-switch :model-value="row.is_selectable" size="small" @change="(v) => saveFlag(row, 'is_selectable', v)" />
+              </template>
+            </el-table-column>
+          </template>
           <!-- 按规格定价：每个规格一列，格子里是这个型号、这个规格单件的预计售价；
                格子下面标这一格手上有几件，有货没价的描警告色 -->
           <template v-if="specPriced">
@@ -137,7 +171,8 @@
           <el-table-column v-if="priced && !specPriced" :label="t('catalog.expectedPrice')" prop="expected_price" width="160" sortable="custom">
             <template #default="{ row }">
               <el-input-number :model-value="row.expected_price" :min="0" :precision="2" :controls="false"
-                inputmode="decimal" size="small" :placeholder="t('catalog.noPrice')"
+                inputmode="decimal" size="small" :placeholder="t('catalog.noPrice')" :disabled="!!row.buyback_model"
+                :title="row.buyback_model ? t('catalog.priceLocked') : ''"
                 class="price-input" :class="{ 'is-missing': row.missing }" @change="(v) => savePrice(row, v)" />
             </template>
           </el-table-column>
@@ -181,8 +216,14 @@
               <span v-if="row.parts" class="stock-tag">{{ t('catalog.stockParts', { n: row.parts }) }}</span>
               <el-button size="small" text type="danger" :icon="Delete" class="model-card__del" @click="removeModel(row)" />
             </div>
+            <el-select v-if="active === 'gpu'" :model-value="row.buyback_model" clearable :placeholder="t('catalog.buybackUnbound')"
+              :no-data-text="t('buyback.empty')" class="bind-select bind-select--card" @change="(v) => saveBinding(row, v)">
+              <el-option v-for="o in buybackOptions" :key="o.value" :label="o.label" :value="o.value">
+                <span>{{ o.label }}</span><span class="opt-price pcr-mono">{{ o.price }}</span>
+              </el-option>
+            </el-select>
             <el-input-number v-if="priced && !specPriced" :model-value="row.expected_price" :min="0" :precision="2" :controls="false"
-              inputmode="decimal" :placeholder="t('catalog.pricePlaceholder')"
+              inputmode="decimal" :placeholder="t('catalog.pricePlaceholder')" :disabled="!!row.buyback_model"
               class="price-input" :class="{ 'is-missing': row.missing }" @change="(v) => savePrice(row, v)" />
             <div v-if="specPriced" class="spec-grid">
               <label v-for="x in specs" :key="x.id" class="spec-cell">
@@ -195,6 +236,16 @@
                   @change="(v) => saveSpecPrice(row, x, v)" />
               </label>
             </div>
+            <div v-if="active === 'gpu'" class="model-card__flags">
+              <label class="flag-toggle">
+                <el-switch :model-value="row.is_pinned" size="small" @change="(v) => saveFlag(row, 'is_pinned', v)" />
+                <span>{{ t('catalog.pinned') }}</span>
+              </label>
+              <label class="flag-toggle">
+                <el-switch :model-value="row.is_selectable" size="small" @change="(v) => saveFlag(row, 'is_selectable', v)" />
+                <span>{{ t('catalog.selectable') }}</span>
+              </label>
+            </div>
             <div v-if="priced && row.total" class="model-card__meta pcr-dim">
               <span>{{ t('catalog.expectedRevenue') }} <b class="pcr-mono">{{ cny(row.revenue) }}</b></span>
               <span v-if="active === 'gpu' && row.cards">{{ t('catalog.cardsProfit') }}
@@ -205,6 +256,14 @@
         </div>
       </section>
     </div>
+
+    <!-- ── 回收行情（cdgpu.cn 看板，只在显卡下）：对着它填上面的预计售价，规则见后端 src/buyback.py ── -->
+    <section v-if="active === 'gpu'" class="pane buyback-pane">
+      <div class="pane-head">
+        <span class="pane-title">{{ t('buyback.title') }}</span>
+      </div>
+      <BuybackBoard :items="board" :loading="boardLoading" :bound="boundMap" :adding="addingKey" @add="addFromBoard" />
+    </section>
   </div>
 </template>
 
@@ -214,12 +273,13 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { Close, Delete, Plus, Search, WarningFilled } from '@element-plus/icons-vue'
-import { optionsApi } from '@/api'
+import { buybackApi, optionsApi } from '@/api'
 import { useMetaStore } from '@/stores/meta'
 import { useIsCompact } from '@/composables/useIsMobile'
 import { ElMessage } from '@/utils/notify'
-import { cny, profitClass } from '@/utils/format'
+import { cny, profitClass, wholeMoney } from '@/utils/format'
 import { specLabelKey } from '@/constants/parts'
+import BuybackBoard from '@/components/BuybackBoard.vue'
 
 const { t } = useI18n()
 const meta = useMetaStore()
@@ -382,8 +442,57 @@ function rowClass({ row }) {
 
 const emptyText = computed(() => (models.value.length ? t('catalog.noMatch') : t('common.noData')))
 
+// ---- 回收行情：看板与「绑定行情」下拉共用一份，只在显卡下拉 ----
+const board = ref([])
+const boardLoading = ref(false)
+const addingKey = ref('')
+async function loadBoard() {
+  if (active.value !== 'gpu' || boardLoading.value) return
+  boardLoading.value = true
+  try {
+    board.value = (await buybackApi.board()).items
+  } catch { /* 拦截器已提示 */ } finally {
+    boardLoading.value = false
+  }
+}
+// 下拉候选：看板上的型号，后面标着行情价，挑的时候就知道绑上去预计售价会变成多少
+const buybackOptions = computed(() => [...board.value]
+  .sort((a, b) => (b.price ?? -1) - (a.price ?? -1))
+  .map((r) => ({ value: r.model, label: r.label, price: wholeMoney(r.price) + (r.is_floor ? t('buyback.floor') : '') })))
+// 行情型号键 → 绑了它的字典型号名，看板卡片上据此标「已绑定」或给「加入型号」
+const boundMap = computed(() => {
+  const map = {}
+  for (const m of meta.modelsOf('gpu')) {
+    if (m.buyback_model) (map[m.buyback_model] ||= []).push(m.name)
+  }
+  return map
+})
+
+// 绑定 / 解绑：后端当场把预计售价改成行情价（解绑留着当前价），返回整行贴回 meta
+async function saveBinding(row, value) {
+  try {
+    const res = await optionsApi.updateModelBinding(row.id, value || null)
+    const target = meta.models.find((m) => m.id === row.id)
+    if (target) Object.assign(target, { buyback_model: res.buyback_model, expected_price: res.expected_price })
+    ElMessage.success(t(res.buyback_model ? 'catalog.buybackBound' : 'catalog.buybackUnboundDone'))
+  } catch { /* 拦截器已提示 */ }
+}
+
+// 看板卡片上的「加入型号」：用行情的显示名建型号并绑上（字典里已有同名的就直接绑那一条）
+async function addFromBoard(item) {
+  addingKey.value = item.model
+  try {
+    await optionsApi.createModel({ name: item.label, category: 'gpu', buyback_model: item.model })
+    await meta.reloadModels()
+    ElMessage.success(t('catalog.buybackAdded', { name: item.label }))
+  } catch { /* 拦截器已提示 */ } finally {
+    addingKey.value = ''
+  }
+}
+
 watch(active, (v) => {
   router.replace({ query: { ...route.query, type: v } })
+  loadBoard()
   // 「未填价」只在估价的类型下有，切到别的类型时退回全部，免得列表莫名其妙是空的
   if (filter.value === 'noPrice' && !priced.value) filter.value = 'all'
   loadStock()
@@ -393,6 +502,7 @@ onMounted(async () => {
   await meta.ensure()
   if (!categories.value.includes(active.value)) active.value = 'gpu'
   loadStock()
+  loadBoard()
 })
 
 // ---- 增删 ----
@@ -477,6 +587,17 @@ async function savePrice(row, value) {
   ElMessage.success(t('catalog.priceSaved'))
 }
 
+// 拨置顶 / 可选：与改价同一个路数，存完把返回值贴回 meta 里那一行，录入下拉马上跟着变。
+// 开关绑的是 :model-value，没存成功时 meta 没动，开关自己就弹回原位
+async function saveFlag(row, key, value) {
+  try {
+    const res = await optionsApi.updateModelFlags(row.id, { [key]: value })
+    const target = meta.models.find((m) => m.id === row.id)
+    if (target) target[key] = res[key]
+    ElMessage.success(t('common.saved'))
+  } catch { /* 拦截器已提示 */ }
+}
+
 // 改一格：同样直接改 meta 里的价表，详情页容量下拉上的单价与预计提示马上跟着变
 async function saveSpecPrice(row, spec, value) {
   const price = value === undefined || value === null || value === '' ? null : Number(value)
@@ -513,6 +634,12 @@ async function saveSpecPrice(row, spec, value) {
 .missing-flag:hover { background: rgba(230, 162, 60, 0.2); }
 
 .add-row { display: flex; gap: 8px; }
+.buyback-pane { margin-top: 16px; }
+.bind-select { width: 100%; }
+.bind-select--card { margin-bottom: 8px; }
+.opt-price { float: right; margin-left: 12px; color: var(--pcr-text-dim); font-size: 12px; }
+.model-card__flags { display: flex; gap: 16px; margin-top: 8px; }
+.flag-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--pcr-text-dim); cursor: pointer; }
 .add-price { width: 160px; flex: 0 0 auto; }
 .add-price :deep(.el-input__inner) { text-align: left; }
 

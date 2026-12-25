@@ -220,6 +220,9 @@ _TABLES: List[Tuple[str, str]] = [
             -- 没有「按型号给默认值」的意义。列按惯例只留不删。
             default_vram VARCHAR(32) NULL,
             expected_price DECIMAL(14,2) NULL COMMENT '预计售价（人民币，单件）',
+            is_pinned    TINYINT(1) NOT NULL DEFAULT 0 COMMENT '置顶：录入下拉里排在最前',
+            is_selectable TINYINT(1) NOT NULL DEFAULT 1 COMMENT '可选：关掉的不出现在录入下拉里，已录的货不受影响',
+            buyback_model VARCHAR(80) NULL COMMENT '绑定的回收行情型号键（buyback_quotes.model）；绑了预计售价就跟着行情走',
             sort_order   INT NOT NULL DEFAULT 0,
             created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
@@ -967,28 +970,43 @@ _TABLES: List[Tuple[str, str]] = [
         """,
     ),
     (
-        "buyback_prices",
+        "buyback_fetches",
         """
-        CREATE TABLE IF NOT EXISTS buyback_prices (
+        CREATE TABLE IF NOT EXISTS buyback_fetches (
             id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             source        VARCHAR(16) NOT NULL DEFAULT 'cdgpu',
-            model         VARCHAR(80) NOT NULL COMMENT '归一化的型号键（大写、去空格符号，带显存），认同一个型号只看它',
-            name          VARCHAR(80) NOT NULL COMMENT '对方原样给的型号名，如 RTX4090D',
-            vram          VARCHAR(16) NULL,
-            category      VARCHAR(16) NULL COMMENT '对方的分类：gaming / ai',
-            price_text    VARCHAR(32) NOT NULL COMMENT '原样的报价，8xxx 这种带 x 的是下限',
-            price         DECIMAL(12,2) NULL COMMENT '人民币，x 按 0 计；解析不出为 NULL',
-            is_floor      TINYINT(1) NOT NULL DEFAULT 0 COMMENT '报价带 x，页面上显示「起」',
-            trend         VARCHAR(16) NULL,
-            valid_until   DATE NULL COMMENT '对方标的有效期（北京日期），最近一次看到时的值',
-            first_seen_at DATETIME NOT NULL COMMENT '第一次抓到这个价的时间',
-            last_seen_at  DATETIME NOT NULL COMMENT '最后一次抓到这个价的时间；同一次抓取写同一个值',
+            fetched_at    DATETIME NOT NULL COMMENT '本机抓取的时间，定时任务据此算下一次',
+            status        VARCHAR(16) NOT NULL COMMENT '对方给的状态：ready / withdrawn / expired',
+            item_count    INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '这次存下的型号数，0 = 对方这会儿没有有效报价',
+            changed_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '与上一次有报价的抓取相比，新出现或改了价的型号数',
             PRIMARY KEY (id),
-            KEY idx_buyback_model (source, model, id),
-            KEY idx_buyback_seen (source, last_seen_at)
+            KEY idx_buyback_fetches_time (source, fetched_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-          COMMENT='显卡回收参考价（cdgpu.cn 看板），定时抓取、**永久保存**。一行是一个型号的一段价：
-                   价没变只推 last_seen_at，变了才插新行。对方只公开当天的报价，历史全靠这张表'
+          COMMENT='回收行情（cdgpu.cn 看板）的每一次成功抓取，**永久保存**。抓到空看板也记一行'
+        """,
+    ),
+    (
+        "buyback_quotes",
+        """
+        CREATE TABLE IF NOT EXISTS buyback_quotes (
+            id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            fetch_id    BIGINT UNSIGNED NOT NULL,
+            model       VARCHAR(80) NOT NULL COMMENT '归一化的型号键（大写、去空格符号，带显存），认同一个型号只看它',
+            name        VARCHAR(80) NOT NULL COMMENT '对方原样给的型号名，如 RTX4090D',
+            vram        VARCHAR(16) NULL,
+            category    VARCHAR(16) NULL COMMENT '对方的分类：gaming / ai',
+            price_text  VARCHAR(32) NOT NULL COMMENT '原样的报价，8xxx 这种带 x 的是下限',
+            price       DECIMAL(12,2) NULL COMMENT '人民币，x 按 0 计；解析不出为 NULL',
+            is_floor    TINYINT(1) NOT NULL DEFAULT 0 COMMENT '报价带 x，页面上显示「起」',
+            trend       VARCHAR(16) NULL,
+            valid_until DATE NULL COMMENT '对方标的有效期（北京日期）',
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_buyback_quotes (fetch_id, model),
+            KEY idx_buyback_quotes_model (model, fetch_id),
+            CONSTRAINT fk_buyback_quotes_fetch FOREIGN KEY (fetch_id) REFERENCES buyback_fetches (id)
+                ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='每次抓取时看板上的每个型号一行，价没变也照存——一次抓取就是一份完整的看板快照'
         """,
     ),
 ]
@@ -1050,6 +1068,10 @@ _MIGRATIONS: List[Tuple[str, str, str]] = [
     ("gpu_brands", "category", "category VARCHAR(24) NOT NULL DEFAULT 'gpu' AFTER id"),
     ("gpu_models", "category", "category VARCHAR(24) NOT NULL DEFAULT 'gpu' AFTER id"),
     ("gpu_models", "expected_price", "expected_price DECIMAL(14,2) NULL"),
+    ("gpu_models", "is_pinned", "is_pinned TINYINT(1) NOT NULL DEFAULT 0"),
+    # 默认可选：加这一列之前字典里的型号全都在下拉里，升级后不能突然一个都选不到
+    ("gpu_models", "is_selectable", "is_selectable TINYINT(1) NOT NULL DEFAULT 1"),
+    ("gpu_models", "buyback_model", "buyback_model VARCHAR(80) NULL"),
     ("packages", "value_cny", "value_cny DECIMAL(14,2) NULL AFTER pack_date"),
     # 包裹寄给哪个买家（回款对账按买家分账）。外键由 _migrate_package_buyer_fk 补
     ("packages", "buyer_id", "buyer_id INT UNSIGNED NULL AFTER package_no"),

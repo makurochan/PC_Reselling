@@ -110,7 +110,6 @@ const menuItems = [
   { path: '/packages', titleKey: 'route.packages', icon: 'Box' },
   { path: '/funds', titleKey: 'route.funds', icon: 'Wallet' },
   { path: '/catalog', titleKey: 'route.catalog', icon: 'CollectionTag' },
-  { path: '/buyback', titleKey: 'route.buyback', icon: 'PriceTag' },
   { path: '/fx', titleKey: 'route.fx', icon: 'TrendCharts' },
   { path: '/settings', titleKey: 'route.settings', icon: 'Setting' }
 ]

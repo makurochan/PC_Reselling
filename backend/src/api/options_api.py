@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from src import cards, db, people
+from src import buyback, cards, db, people
 from src.auth import require_auth
 from src.schema import (
     CARD_STATUSES,
@@ -51,11 +51,25 @@ class ModelPayload(BaseModel):
     # 预计售价：人民币、单件（见 src.catalog）
     expected_price: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     sort_order: int = 0
+    # 建的同时绑定回收行情（看板卡片上的「加入型号」），预计售价随即取行情价，上面那个价不用
+    buyback_model: Optional[str] = Field(default=None, max_length=80)
+
+
+class ModelBindingPayload(BaseModel):
+    """绑定的回收行情型号键（看板行上的 model）；None 表示解绑，解绑后价留着当前值、可以手改。"""
+    buyback_model: Optional[str] = Field(default=None, max_length=80)
 
 
 class ModelPricePayload(BaseModel):
     # 只改价不改名：货上存的是名字，改名等于让用过它的货全部和字典断开（见 src.catalog）
     expected_price: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+
+
+class ModelFlagsPayload(BaseModel):
+    """置顶 / 可选两个开关，只给了的才改。和改价分开一个接口：改价那边 None 表示清掉价，
+    混在一起的话只想拨个开关也得把价原样带回来。"""
+    is_pinned: Optional[bool] = None
+    is_selectable: Optional[bool] = None
 
 
 class SpecPayload(BaseModel):
@@ -78,9 +92,19 @@ def _category(value: str) -> str:
     return value
 
 
+# 置顶 / 可选只影响录入下拉（前端 meta.pickableModelsOf）：「品牌型号」页照样列出全部，
+# 关掉「可选」也不动已经录了这个型号的货——货上存的是名字，与删字典同一个道理
+_MODEL_COLUMNS = "id, category, name, expected_price, is_pinned, is_selectable, buyback_model, sort_order"
+
+
 def _model_out(row: Dict[str, Any]) -> Dict[str, Any]:
     price = row.get("expected_price")
-    return {**row, "expected_price": float(price) if price is not None else None}
+    return {
+        **row,
+        "expected_price": float(price) if price is not None else None,
+        "is_pinned": bool(row.get("is_pinned")),
+        "is_selectable": bool(row.get("is_selectable", True)),
+    }
 
 
 @router.get("/enums")
@@ -144,7 +168,7 @@ def delete_brand(brand_id: int):
 def list_models():
     """全部类型的型号，带 category 与预计售价。录入下拉与「品牌型号」页用的是同一份。"""
     rows = db.query(
-        "SELECT id, category, name, expected_price, sort_order FROM gpu_models "
+        f"SELECT {_MODEL_COLUMNS} FROM gpu_models "
         "ORDER BY category, sort_order, name"
     )
     return {"items": [_model_out(r) for r in rows]}
@@ -155,29 +179,84 @@ def create_model(payload: ModelPayload):
     name = payload.name.strip()
     category = _category(payload.category)
     existing = db.query_one(
-        "SELECT id, category, name, expected_price, sort_order FROM gpu_models "
+        f"SELECT {_MODEL_COLUMNS} FROM gpu_models "
         "WHERE category = %s AND name = %s", (category, name))
+    if payload.buyback_model and category != "gpu":
+        raise HTTPException(status_code=400, detail="只有显卡型号能绑定回收行情")
     if existing:
-        return _model_out(existing)
+        # 字典里已经有同名的：看板上点「加入型号」时就是把它绑上
+        return _bind(existing["id"], payload.buyback_model) if payload.buyback_model else _model_out(existing)
     model_id = db.insert(
         "INSERT INTO gpu_models (category, name, expected_price, sort_order) VALUES (%s, %s, %s, %s)",
         (category, name, payload.expected_price, payload.sort_order),
     )
+    if payload.buyback_model:
+        return _bind(model_id, payload.buyback_model)
     return _model_out({"id": model_id, "category": category, "name": name,
-                       "expected_price": payload.expected_price, "sort_order": payload.sort_order})
+                       "expected_price": payload.expected_price, "is_pinned": False, "is_selectable": True,
+                       "buyback_model": None, "sort_order": payload.sort_order})
 
 
 @router.put("/models/{model_id}")
 def update_model_price(model_id: int, payload: ModelPricePayload):
-    """改预计售价。不触发任何重算：预计利润是读的时候现算的，不落库。"""
+    """改预计售价。不触发任何重算：预计利润是读的时候现算的，不落库。
+    绑定了回收行情的不许改：价每次抓取都会被行情覆盖，手改了也留不住（src/buyback.py）。"""
+    bound = db.query_scalar("SELECT buyback_model FROM gpu_models WHERE id = %s", (model_id,))
+    if bound:
+        raise HTTPException(status_code=400, detail="这个型号绑定了回收行情，预计售价自动跟随；要手填请先解绑")
     if not db.execute("UPDATE gpu_models SET expected_price = %s WHERE id = %s",
                       (payload.expected_price, model_id)):
         # 值没变时 affected rows 也是 0，再确认一下是不是真的不存在
         if not db.query_one("SELECT id FROM gpu_models WHERE id = %s", (model_id,)):
             raise HTTPException(status_code=404, detail="型号不存在")
     row = db.query_one(
-        "SELECT id, category, name, expected_price, sort_order FROM gpu_models WHERE id = %s",
+        f"SELECT {_MODEL_COLUMNS} FROM gpu_models WHERE id = %s",
         (model_id,))
+    return _model_out(row)
+
+
+def _bind(model_id: int, key: Optional[str]) -> Dict[str, Any]:
+    """绑定 / 解绑回收行情。绑定时当场把预计售价改成行情的最新价，不等下一次抓取；
+    行情里这会儿查不到这个型号就拒绝，免得绑上一个永远不会来价的键。"""
+    row = db.query_one("SELECT category FROM gpu_models WHERE id = %s", (model_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="型号不存在")
+    key = (key or "").strip() or None
+    if key is None:
+        db.execute("UPDATE gpu_models SET buyback_model = NULL WHERE id = %s", (model_id,))
+    else:
+        if row["category"] != "gpu":
+            raise HTTPException(status_code=400, detail="只有显卡型号能绑定回收行情")
+        quote = buyback.latest_quote(key)
+        if not quote:
+            raise HTTPException(status_code=400, detail=f"回收行情里没有这个型号：{key}")
+        if quote["price"] is not None:
+            db.execute("UPDATE gpu_models SET buyback_model = %s, expected_price = %s WHERE id = %s",
+                       (key, quote["price"], model_id))
+        else:
+            db.execute("UPDATE gpu_models SET buyback_model = %s WHERE id = %s", (key, model_id))
+    return _model_out(db.query_one(f"SELECT {_MODEL_COLUMNS} FROM gpu_models WHERE id = %s", (model_id,)))
+
+
+@router.put("/models/{model_id}/binding")
+def update_model_binding(model_id: int, payload: ModelBindingPayload):
+    return _bind(model_id, payload.buyback_model)
+
+
+@router.put("/models/{model_id}/flags")
+def update_model_flags(model_id: int, payload: ModelFlagsPayload):
+    """拨置顶 / 可选开关。"""
+    sets, params = [], []
+    for column in ("is_pinned", "is_selectable"):
+        value = getattr(payload, column)
+        if value is not None:
+            sets.append(f"{column} = %s")
+            params.append(int(value))
+    if sets:
+        db.execute(f"UPDATE gpu_models SET {', '.join(sets)} WHERE id = %s", (*params, model_id))
+    row = db.query_one(f"SELECT {_MODEL_COLUMNS} FROM gpu_models WHERE id = %s", (model_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="型号不存在")
     return _model_out(row)
 
 

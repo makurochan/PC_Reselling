@@ -164,9 +164,14 @@ INSERT IGNORE 补发布当天的 `fx_rates` 日价（一天以第一次取到的
 
 ### 回收行情（cdgpu.cn 看板）
 
-「回收行情」页（`views/Buyback`）显示 cdgpu.cn 的显卡回收参考价，后台每小时抓一次 `/api/prices`，
-存进 `buyback_prices`、**永久保存**（对方只公开当天报价）。一行是一个型号的一段价：价没变只推
-`last_seen_at`，变了才插新行。这是店家的**收货价**，不往品牌型号字典的预计售价里写。规则在 `buyback.py` 的 docstring。
+回收行情（`components/BuybackBoard.vue`，挂在「品牌型号 → 显卡」里，没有独立页面）显示 cdgpu.cn 的显卡回收参考价，后台**每 6 小时**抓一次
+`/api/prices`，**每次抓取存一份完整快照**（`buyback_fetches` 一次一行 + `buyback_quotes` 那一次的每个型号，
+价没变也照存），永久保存。看板固定显示最近一次有报价的抓取，一个型号一张卡，带近 30 天的走势面积图（内联 SVG，
+不是 ECharts）；日元价值按今天的汇率现折（`fx.convert`），不落库。看板只看不管：没有「立即获取」，
+定时开关在「系统配置 → 回收行情」。
+显卡型号可以**绑定**一个行情型号（`gpu_models.buyback_model`，型号表的「绑定行情」下拉，或看板卡片上的「加入型号」）：
+绑了的预计售价自动取行情最新价——绑定时写一次，之后每次存快照在同一个事务里再写一次（`buyback._sync_bound_prices`），
+所以估价那一整套照旧只读 `expected_price`；绑定期间手动改价会被 `options_api` 拒掉，要手填先解绑。规则在 `buyback.py` 的 docstring。
 
 两个定时任务（中行牌价、回收行情）的循环是同一份 `src/periodic.PeriodicJob`（按库里最后一次的时间排期、
 开关存 `app_settings`、失败 10 分钟后重试），**别再为新的定时任务抄一份循环**，新建一个 `PeriodicJob`
@@ -286,7 +291,9 @@ RESTRICT），**不存名字**——用户名和显示名都能改，存名字�
 
 **全站下拉一律只能选、不能输入**：不加 `filterable` / `allow-create`。品牌 / 型号的候选走
 `meta.brandsOf(类型)` / `meta.modelsOf(类型)`，用户要先在「品牌型号」页加好；没有可选项时
-`no-data-text` 用 `catalog.emptyHint` 指过去。货上存的是名字字符串，所以字典里的名字不给改，
+`no-data-text` 用 `catalog.emptyHint` 指过去。显卡型号下拉的候选走 `meta.pickableModelsOf(类型, 当前值)`，不是
+`modelsOf`：字典里每个型号有「置顶」「可选」两个开关（`gpu_models.is_pinned / is_selectable`，在品牌型号页拨），
+关掉可选的不进下拉（但这件货上已经录着的值照样留在候选里），置顶的排最前；品牌型号页自己照样列全部。货上存的是名字字符串，所以字典里的名字不给改，
 删字典也不动已录的货。**例外是整机里的非显卡部件**（`DevicePartPanel.vue`）：品牌 / 型号 / 规格都是
 手填的输入框，内存数量是数字框——只有显卡部件（与单卡共用候选）保留下拉。
 

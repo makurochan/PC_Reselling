@@ -10,7 +10,6 @@ export default {
     funds: '资金池',
     fx: '汇率',
     catalog: '品牌型号',
-    buyback: '回收行情',
     settings: '系统配置'
   },
   common: {
@@ -336,6 +335,17 @@ export default {
     allCardsNote: '全库口径'
   },
   catalog: {
+    buybackBind: '绑定行情',
+    buybackBindHint: '绑定后预计售价自动取回收行情的最新价，每次获取都会更新；要手填先解绑',
+    buybackUnbound: '未绑定',
+    priceLocked: '跟随回收行情，解绑后才能手填',
+    buybackBound: '已绑定，预计售价已按行情更新',
+    buybackUnboundDone: '已解绑，预计售价保留当前值，可以手填',
+    buybackAdded: '已加入型号 {name} 并绑定行情',
+    pinned: '置顶',
+    pinnedHint: '录卡时的型号下拉里排在最前面',
+    selectable: '可选',
+    selectableHint: '关掉后录卡时的型号下拉里不再出现；已经录了这个型号的货不受影响',
     newSpec: '新容量，如 16GB',
     specPriceHint: '这个型号、这个容量单条的预计售价（人民币）',
     partNoSpecPrice: '这个型号 × 容量还没有预计售价，整台的预计利润里这一件按 0 计',
@@ -567,26 +577,17 @@ export default {
     earmark: "专款"
   },
   buyback: {
-    board: '显卡回收参考价',
-    boardHint: '成色良好 · 无拆修的回收价，非售价',
-    models: '{n} 个型号',
-    fetchedAt: '看板时间 {time}',
-    never: '还没有抓到过',
-    all: '全部',
-    series: { rtx50: 'RTX 50系', rtx40: 'RTX 40系', rtx30: 'RTX 30系', other: '其他系列', professional: '专业卡' },
-    search: '搜索型号',
+    addModel: '加入型号',
+    boundHint: '这些型号的预计售价跟随这张卡的价',
+    title: '回收行情',
     colPrice: '回收参考价',
-    colChange: '较上次',
+    new: '新',
+    fetchedTime: '获取时间',
     floor: '起',
-    since: '{date} 起',
     trend: { stable: '持平', up: '上涨', down: '下跌' },
-    period: '时间段',
-    schedule: '每小时获取回收行情',
-    scheduleHint: '对方只公开当天的报价，抓到的价永久保存',
-    upstreamEmpty: '对方这会儿没有有效报价（{status}），看板保持上一次',
-    fetchDone: '已获取 {n} 个型号，{changed} 个价有变化',
-    empty: '还没有抓到过回收行情，点「立即获取」',
-    footnote: '数据来自 cdgpu.cn，按品牌、成色、保修及检测结果另行确认；「起」为参考价下限。点一行查看价格记录。'
+    schedule: '每 {h} 小时自动获取',
+    lastEmpty: '上次获取时对方没有有效报价（{status}），看板显示的是更早那次',
+    empty: '还没有抓到过回收行情，定时任务会自动获取'
   },
   fx: {
     title: '汇率',

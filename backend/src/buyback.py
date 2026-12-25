@@ -15,16 +15,27 @@
   报价**（撤下或过期），按空看板处理、不算失败；不是 ready 也不是这两个就当接口坏了。
   ``erp-open-api:market-quotes`` 是它的另一个来源，没有 status。别的 source 一律拒收。
 - ``validUntil`` 早于**北京时间**的今天的条目丢掉（对方页面也不显示）。凌晨店里还没更新时
-  整张看板都会被滤空，那一轮就什么也不写，看板停在上一次。
+  整张看板都会被滤空。
 - 报价是字符串，``8xxx`` 这种带 x 的是下限（页面上写「起」），x 按 0 折成数。
 
-存法：一行是一个型号的**一段价**。价没变只把那一行的 ``last_seen_at`` 推到这次抓取时间，
-变了才插新行——每小时抓一次、价一天变一两回，逐次存满就是一堆一模一样的行。
-同一次抓取写进去的 ``last_seen_at`` 是同一个值，所以「当前看板」= ``last_seen_at`` 等于
-最大值的那些行，看板上撤掉的型号自然不在里面。认型号用归一化的键（大写、去掉空格符号、
-带上显存），对方哪天把 RTX4090 改写成 RTX 4090 也接得上同一段历史。
+存法：**每次抓取存一份完整快照**——``buyback_fetches`` 一次一行，``buyback_quotes`` 是那一次
+看板上的每个型号，价没变也照存。哪一次看到了什么就是什么，回头能原样翻出任何一次的看板。
+6 小时一次、二十来个型号，一年也就三万来行，不值得为省空间去做「没变就不存」。
+抓到空看板（撤下 / 过期 / 全被滤掉）也记一行抓取（``item_count=0``），页面默认显示的是
+**最近一次有报价的**那份，并标出最新一次是空的。认型号用归一化的键（大写、去掉空格符号、
+带上显存），对方哪天把 RTX4090 改写成 RTX 4090 也接得上同一条历史。
 
-定时循环是与中行牌价共用的 ``src.periodic.PeriodicJob``，开关在回收行情页上。
+**绑定型号、自动预计售价**：品牌型号字典里的显卡型号可以绑定一个行情型号（``gpu_models.buyback_model``
+存的是这里的归一化键）。绑了的型号，预计售价就是行情的最新价——绑定那一刻写一次，之后每次抓到报价
+在同一个事务里再写一次（``_sync_bound_prices``），所以 ``catalog.price_map`` 和前端读的仍是
+``expected_price`` 这一列，估价那一整套不用知道行情的存在。绑定期间不许手改价（``options_api``
+挡着），要手填先解绑。用店家的收货价当预计售价是用户定的口径；带 x 的下限价按下限计。这次报价里
+没有这个型号（撤下了）或解析不出价时不动，留着上一次的价。
+
+日元价值按**今天**的汇率现折（``fx.convert``，口径与全站一致），不落库：这是给人对照日站
+价格看的，不是哪一天发生的交易，翻看旧快照时也按今天的汇率折。取不到汇率就给 None，不当零。
+
+定时循环是与中行牌价共用的 ``src.periodic.PeriodicJob``，开关在「系统配置 → 回收行情」里。
 """
 
 from __future__ import annotations
@@ -38,6 +49,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from src import db
+from src.fx import FxError, convert, get_rate
 from src.periodic import PeriodicJob
 
 log = logging.getLogger(__name__)
@@ -47,8 +59,9 @@ SOURCE_URL = "https://cdgpu.cn/"
 API_URL = "https://cdgpu.cn/api/prices"
 TIMEOUT = 12
 SETTING_ENABLED = "buyback_schedule"
-INTERVAL = dt.timedelta(hours=1)
+INTERVAL = dt.timedelta(hours=6)
 RETRY = dt.timedelta(minutes=10)
+SPARK_DAYS = 30  # 看板每行走势小图画多少天
 
 _ACCEPTED_SOURCES = ("data-hub:mina-buyback", "erp-open-api:market-quotes")
 _EMPTY_STATUSES = ("withdrawn", "expired")
@@ -163,43 +176,62 @@ def fetch_board() -> Dict[str, Any]:
 
 
 def record_snapshot() -> Dict[str, Any]:
-    """抓一次并落库。返回 ``{fetched_at, status, count, changed}``；``changed`` 是这次新开了
-    几段价（新型号或改了价）。看板为空（撤下 / 过期 / 全被滤掉）时什么也不写。"""
+    """抓一次，整张看板存成一份快照。返回 ``{fetched_at, status, count, changed}``；``changed`` 是
+    与上一次有报价的抓取相比新出现或改了价的型号数。空看板也记一行抓取，只是没有报价行。"""
     board = fetch_board()
     now = dt.datetime.now().replace(microsecond=0)
-    changed = 0
-    if board["items"]:
-        with db.transaction() as cur:
+    items = board["items"]
+    with db.transaction() as cur:
+        changed = 0
+        if items:
             cur.execute(
-                "SELECT b.id, b.model, b.price_text FROM buyback_prices b "
-                "JOIN (SELECT MAX(id) AS id FROM buyback_prices WHERE source = %s GROUP BY model) m "
-                "ON m.id = b.id",
+                "SELECT q.model, q.price_text FROM buyback_quotes q JOIN "
+                "(SELECT id FROM buyback_fetches WHERE source = %s AND item_count > 0 "
+                "ORDER BY id DESC LIMIT 1) f ON f.id = q.fetch_id",
                 (SOURCE,),
             )
-            latest = {r["model"]: r for r in cur.fetchall()}
-            for it in board["items"]:
-                prev = latest.get(it["model"])
-                if prev and prev["price_text"] == it["price_text"]:
-                    cur.execute(
-                        "UPDATE buyback_prices SET name = %s, vram = %s, category = %s, trend = %s, "
-                        "valid_until = %s, last_seen_at = %s WHERE id = %s",
-                        (it["name"], it["vram"], it["category"], it["trend"], it["valid_until"], now, prev["id"]),
-                    )
-                    continue
-                cur.execute(
-                    "INSERT INTO buyback_prices (source, model, name, vram, category, price_text, price, "
-                    "is_floor, trend, valid_until, first_seen_at, last_seen_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                    (SOURCE, it["model"], it["name"], it["vram"], it["category"], it["price_text"], it["price"],
-                     int(it["is_floor"]), it["trend"], it["valid_until"], now, now),
-                )
-                changed += 1
-    return {"fetched_at": now, "status": board["status"], "count": len(board["items"]), "changed": changed}
+            prev = {r["model"]: r["price_text"] for r in cur.fetchall()}
+            changed = sum(1 for it in items if prev.get(it["model"]) != it["price_text"])
+        cur.execute(
+            "INSERT INTO buyback_fetches (source, fetched_at, status, item_count, changed_count) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (SOURCE, now, board["status"][:16], len(items), changed),
+        )
+        fetch_id = cur.lastrowid
+        if items:
+            cur.executemany(
+                "INSERT INTO buyback_quotes (fetch_id, model, name, vram, category, price_text, price, "
+                "is_floor, trend, valid_until) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [(fetch_id, it["model"], it["name"], it["vram"], it["category"], it["price_text"], it["price"],
+                  int(it["is_floor"]), it["trend"], it["valid_until"]) for it in items],
+            )
+            _sync_bound_prices(cur, fetch_id)
+    return {"fetched_at": now, "status": board["status"], "count": len(items), "changed": changed}
+
+
+def _sync_bound_prices(cur, fetch_id: int) -> None:
+    """把这次抓到的价写进绑定了行情的型号的预计售价。和存快照同一个事务：快照存进去了
+    价却没跟上（或者反过来）的话，型号表上的价和看板对不上。"""
+    cur.execute(
+        "UPDATE gpu_models m JOIN buyback_quotes q ON q.model = m.buyback_model AND q.fetch_id = %s "
+        "SET m.expected_price = q.price WHERE q.price IS NOT NULL",
+        (fetch_id,),
+    )
+
+
+def latest_quote(model: str) -> Optional[Dict[str, Any]]:
+    """这个行情型号在最近一次有报价的抓取里的那一行，没有就 None。绑定时用它校验并取价。"""
+    return db.query_one(
+        "SELECT q.model, q.name, q.price FROM buyback_quotes q JOIN "
+        "(SELECT id FROM buyback_fetches WHERE source = %s AND item_count > 0 ORDER BY id DESC LIMIT 1) f "
+        "ON f.id = q.fetch_id WHERE q.model = %s",
+        (SOURCE, model),
+    )
 
 
 def last_fetched() -> Optional[dt.datetime]:
     return db.query_scalar(
-        "SELECT MAX(last_seen_at) AS t FROM buyback_prices WHERE source = %s", (SOURCE,)
+        "SELECT MAX(fetched_at) AS t FROM buyback_fetches WHERE source = %s", (SOURCE,)
     )
 
 
@@ -215,9 +247,37 @@ def _num(value: Any) -> Optional[float]:
     return float(value) if value is not None else None
 
 
-def serialize(row: Dict[str, Any]) -> Dict[str, Any]:
+def _serialize_fetch(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not row:
+        return None
     return {
         "id": row["id"],
+        "fetched_at": _iso(row["fetched_at"]),
+        "status": row["status"],
+        "item_count": int(row["item_count"]),
+        "changed_count": int(row["changed_count"]),
+    }
+
+
+def _today_rate() -> Optional[Dict[str, Any]]:
+    """折日元用的今日汇率，取不到就 None（日元那一列显示「—」，不当零）。"""
+    try:
+        r = get_rate(dt.date.today())
+    except FxError as exc:
+        log.warning("回收行情：取不到今日汇率，日元价值不显示：%s", exc)
+        return None
+    return {"rate": r["rate"], "rate_date": r["rate_date"].isoformat(), "source": r["source"], "stale": r["stale"]}
+
+
+def _jpy(price: Any, fx: Optional[Dict[str, Any]]) -> Optional[float]:
+    if price is None or not fx:
+        return None
+    value = convert(price, "CNY", "JPY", fx["rate"])
+    return float(round(value)) if value is not None else None
+
+
+def serialize(row: Dict[str, Any], fx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    return {
         "model": row["model"],
         "name": row["name"],
         "label": label(row["name"]),
@@ -226,58 +286,84 @@ def serialize(row: Dict[str, Any]) -> Dict[str, Any]:
         "category": row["category"],
         "price_text": row["price_text"],
         "price": _num(row["price"]),
+        "price_jpy": _jpy(row["price"], fx),
         "is_floor": bool(row["is_floor"]),
         "trend": row["trend"],
         "valid_until": _iso(row["valid_until"]),
-        "first_seen_at": _iso(row["first_seen_at"]),
-        "last_seen_at": _iso(row["last_seen_at"]),
     }
 
 
-def board() -> Dict[str, Any]:
-    """最近一次抓到的整张看板，每个型号带上上一段价（``prev_price``），页面据此标涨跌。"""
-    last = last_fetched()
-    if not last:
-        return {"fetched_at": None, "items": []}
-    rows = db.query(
-        "SELECT * FROM buyback_prices WHERE source = %s AND last_seen_at = %s ORDER BY id",
-        (SOURCE, last),
+def board(fetch_id: Optional[int] = None) -> Dict[str, Any]:
+    """某一次抓取的整张看板；不给 ``fetch_id`` 就是最近一次有报价的那次（页面只看这个）。
+    每个型号带上前一次有报价的抓取里的价（``prev_price``，页面据此标涨跌）和走势小图的点。"""
+    latest = db.query_one(
+        "SELECT * FROM buyback_fetches WHERE source = %s ORDER BY id DESC LIMIT 1", (SOURCE,)
     )
-    prev: Dict[str, Dict[str, Any]] = {}
-    models = [r["model"] for r in rows]
-    if models:
-        # 被新价顶掉的那一段不会再被推 last_seen_at，所以「早于这次」的最大 id 就是上一段
-        for r in db.query(
-            "SELECT p.model, p.price, p.price_text, p.last_seen_at FROM buyback_prices p "
-            "JOIN (SELECT MAX(id) AS id FROM buyback_prices WHERE source = %s AND last_seen_at < %s "
-            f"AND model IN ({', '.join(['%s'] * len(models))}) GROUP BY model) m ON m.id = p.id",
-            (SOURCE, last, *models),
-        ):
-            prev[r["model"]] = r
-    items = []
+    if fetch_id is None:
+        fetch = db.query_one(
+            "SELECT * FROM buyback_fetches WHERE source = %s AND item_count > 0 ORDER BY id DESC LIMIT 1",
+            (SOURCE,),
+        )
+    else:
+        fetch = db.query_one(
+            "SELECT * FROM buyback_fetches WHERE source = %s AND id = %s", (SOURCE, fetch_id)
+        )
+    fx = _today_rate()
+    out = {"fetch": _serialize_fetch(fetch), "latest": _serialize_fetch(latest), "fx": fx, "items": []}
+    if not fetch:
+        return out
+    rows = db.query("SELECT * FROM buyback_quotes WHERE fetch_id = %s ORDER BY id", (fetch["id"],))
+    prev = {
+        r["model"]: r for r in db.query(
+            "SELECT q.model, q.price, q.price_text FROM buyback_quotes q JOIN "
+            "(SELECT id FROM buyback_fetches WHERE source = %s AND item_count > 0 AND id < %s "
+            "ORDER BY id DESC LIMIT 1) f ON f.id = q.fetch_id",
+            (SOURCE, fetch["id"]),
+        )
+    }
+    spark = _spark(fetch, [r["model"] for r in rows])
     for r in rows:
-        item = serialize(r)
+        item = serialize(r, fx)
         p = prev.get(r["model"])
         item["prev_price"] = _num(p["price"]) if p else None
         item["prev_price_text"] = p["price_text"] if p else None
-        items.append(item)
-    return {"fetched_at": _iso(last), "items": items}
+        item["spark"] = spark.get(r["model"], [])
+        out["items"].append(item)
+    return out
+
+
+def _spark(fetch: Dict[str, Any], models: List[str]) -> Dict[str, List[List[Any]]]:
+    """看板每行的走势小图：这个型号在 ``SPARK_DAYS`` 天内（截到这次抓取）每次抓取的价，
+    ``[时间, 价]``，旧的在前。一次查完整张看板，不逐行查。"""
+    if not models:
+        return {}
+    since = fetch["fetched_at"] - dt.timedelta(days=SPARK_DAYS)
+    out: Dict[str, List[List[Any]]] = {}
+    for r in db.query(
+        "SELECT q.model, q.price, f.fetched_at FROM buyback_quotes q JOIN buyback_fetches f ON f.id = q.fetch_id "
+        "WHERE f.source = %s AND f.id <= %s AND f.fetched_at >= %s AND q.price IS NOT NULL "
+        f"AND q.model IN ({', '.join(['%s'] * len(models))}) ORDER BY f.id",
+        (SOURCE, fetch["id"], since, *models),
+    ):
+        out.setdefault(r["model"], []).append([_iso(r["fetched_at"]), _num(r["price"])])
+    return out
 
 
 def history(model: str) -> List[Dict[str, Any]]:
-    """一个型号的全部价段，旧的在前。"""
+    """一个型号在每一次抓取里的价，旧的在前。"""
     rows = db.query(
-        "SELECT * FROM buyback_prices WHERE source = %s AND model = %s ORDER BY id",
+        "SELECT q.*, f.fetched_at FROM buyback_quotes q JOIN buyback_fetches f ON f.id = q.fetch_id "
+        "WHERE f.source = %s AND q.model = %s ORDER BY f.id",
         (SOURCE, model),
     )
-    return [serialize(r) for r in rows]
+    return [{**serialize(r), "fetched_at": _iso(r["fetched_at"])} for r in rows]
 
 
 def _log_result(result: Dict[str, Any]) -> None:
-    if result["changed"]:
-        log.info("回收行情：%d 个型号，%d 个价有变化", result["count"], result["changed"])
-    elif not result["count"]:
-        log.info("回收行情：对方这会儿没有有效报价（%s），看板保持上一次", result["status"])
+    if result["count"]:
+        log.info("回收行情：已存 %d 个型号，%d 个价有变化", result["count"], result["changed"])
+    else:
+        log.info("回收行情：对方这会儿没有有效报价（%s），已记下这次空看板", result["status"])
 
 
 job = PeriodicJob(

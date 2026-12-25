@@ -130,6 +130,24 @@
       </el-card>
     </template>
 
+    <!-- ── 回收行情：定时抓 cdgpu.cn 的开关（规则见后端 src/buyback.py）。看板页上只看不管 ── -->
+    <template v-else-if="activeTab === 'buyback'">
+      <el-card shadow="never" class="pane-card form-pane">
+        <template #header>{{ t('buyback.title') }}</template>
+        <div class="kv">
+          <span>
+            {{ t('buyback.schedule', { h: Math.round((buyback.interval_minutes || 360) / 60) }) }}
+            <small class="pcr-dim bb-status">{{ buybackStatus }}</small>
+            <small v-if="buyback.last_error" class="pcr-loss bb-status">{{ t('fx.scheduleError', { msg: buyback.last_error }) }}</small>
+            <small v-else-if="buyback.last_result && !buyback.last_result.count" class="bb-status bb-warn">
+              {{ t('buyback.lastEmpty', { status: buyback.last_result.status }) }}
+            </small>
+          </span>
+          <el-switch v-model="buyback.enabled" @change="saveBuyback" />
+        </div>
+      </el-card>
+    </template>
+
     <!-- ── 用户（管理员）──────────────────────────────────────────────── -->
     <template v-else-if="activeTab === 'users'">
       <el-card shadow="never" class="pane-card">
@@ -382,8 +400,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { Coin, Connection, Delete, Picture, Plus, Refresh, Shop, User, UserFilled } from '@element-plus/icons-vue'
-import { authApi, importApi, optionsApi, ssoApi, systemApi, usersApi } from '@/api'
+import { Coin, Connection, Delete, Picture, Plus, PriceTag, Refresh, Shop, User, UserFilled } from '@element-plus/icons-vue'
+import { authApi, buybackApi, importApi, optionsApi, ssoApi, systemApi, usersApi } from '@/api'
 import { PREFECTURES } from '@/constants/prefectures'
 import { useIsCompact, useIsMobile } from '@/composables/useIsMobile'
 import { ElMessage } from '@/utils/notify'
@@ -408,6 +426,7 @@ const ALL_SECTIONS = [
   { name: 'hosting', labelKey: 'settings.tabImageHosting', icon: Picture },
   { name: 'db', labelKey: 'settings.tabDatabase', icon: Coin, adminOnly: true },
   { name: 'platform', labelKey: 'settings.tabPlatform', icon: Shop },
+  { name: 'buyback', labelKey: 'buyback.title', icon: PriceTag },
   { name: 'users', labelKey: 'settings.tabUsers', icon: UserFilled, adminOnly: true },
   { name: 'sso', labelKey: 'settings.tabSso', icon: Connection, adminOnly: true },
   { name: 'account', labelKey: 'settings.tabAccount', icon: User }
@@ -420,13 +439,14 @@ const activeTab = ref(SECTIONS.value.some((s) => s.name === route.query.tab) ? r
 
 // 每块的数据只在第一次点开时拉一次，切回来不重复请求
 // 购买平台在 meta.ensure() 里已经一次带回，这里只管另外几块（品牌 / 型号有自己的页面，见 views/Catalog）
-const loaded = reactive({ hosting: false, db: false, users: false, sso: false, platform: false })
+const loaded = reactive({ hosting: false, db: false, users: false, sso: false, platform: false, buyback: false })
 function ensureSection(name) {
   if (name === 'hosting' && !loaded.hosting) { loaded.hosting = true; loadHosting() }
   if (name === 'db' && !loaded.db) { loaded.db = true; loadDb() }
   if (name === 'users' && !loaded.users) { loaded.users = true; loadUsers() }
   if (name === 'sso' && !loaded.sso) { loaded.sso = true; loadSso() }
   if (name === 'platform' && !loaded.platform) { loaded.platform = true; loadImportSettings() }
+  if (name === 'buyback' && !loaded.buyback) { loaded.buyback = true; loadBuyback() }
 }
 watch(activeTab, (v) => {
   ensureSection(v)
@@ -527,6 +547,30 @@ async function saveShipPref(v) {
     await importApi.saveSettings({ ship_pref: v })
     ElMessage.success(t('common.saved'))
   } catch { await loadImportSettings() }
+}
+
+// ---- 回收行情 ----
+// 状态一行字：上次 / 下次；关着时只说已停止。时间是「YYYY-MM-DD HH:MM:SS」
+const buyback = ref({ enabled: true })
+const buybackStatus = computed(() => {
+  const sc = buyback.value
+  const short = (v) => String(v).slice(5, 16)
+  const parts = []
+  if (sc.last_fetched) parts.push(t('fx.scheduleLast', { time: short(sc.last_fetched) }))
+  if (!sc.enabled) parts.push(t('fx.scheduleOff'))
+  else if (sc.next_run) parts.push(t('fx.scheduleNext', { time: short(sc.next_run) }))
+  return parts.join(' · ')
+})
+async function loadBuyback() {
+  try {
+    buyback.value = (await buybackApi.getConfig()).schedule
+  } catch { /* 拦截器已提示 */ }
+}
+async function saveBuyback() {
+  try {
+    buyback.value = (await buybackApi.setConfig({ schedule: buyback.value.enabled })).schedule
+    ElMessage.success(t('common.saved'))
+  } catch { await loadBuyback() }
 }
 
 // ---- 用户（管理员）----
@@ -813,6 +857,8 @@ onMounted(async () => {
 .head-count { font-size: 12px; font-weight: 400; margin-left: 6px; }
 .head-tag { margin-left: 8px; }
 .head-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.bb-status { display: block; margin-top: 2px; font-size: 12px; }
+.bb-warn { color: #f5a623; }
 .ml { margin-left: 6px; }
 .hint { font-size: 12px; margin-bottom: 12px; line-height: 1.6; }
 .merge-plan { font-size: 13px; line-height: 1.8; margin-bottom: 8px; }

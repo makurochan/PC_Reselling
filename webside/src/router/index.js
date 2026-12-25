@@ -22,7 +22,8 @@ const routes = [
       { path: 'packages', name: 'Packages', component: () => import('@/views/Packages/index.vue'), meta: { titleKey: 'route.packages', icon: 'Box' } },
       { path: 'funds', name: 'Funds', component: () => import('@/views/Funds/index.vue'), meta: { titleKey: 'route.funds', icon: 'Wallet' } },
       { path: 'catalog', name: 'Catalog', component: () => import('@/views/Catalog/index.vue'), meta: { titleKey: 'route.catalog', icon: 'CollectionTag' } },
-      { path: 'buyback', name: 'Buyback', component: () => import('@/views/Buyback/index.vue'), meta: { titleKey: 'route.buyback', icon: 'PriceTag' } },
+      // 回收行情并进了「品牌型号 → 显卡」，老地址指过去
+      { path: 'buyback', redirect: { path: '/catalog', query: { type: 'gpu' } } },
       { path: 'fx', name: 'Fx', component: () => import('@/views/Fx/index.vue'), meta: { titleKey: 'route.fx', icon: 'TrendCharts' } },
       { path: 'settings', name: 'Settings', component: () => import('@/views/Settings/index.vue'), meta: { titleKey: 'route.settings', icon: 'Setting' } }
     ]

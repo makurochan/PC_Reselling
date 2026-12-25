@@ -10,7 +10,6 @@ export default {
     funds: 'Fund Pool',
     fx: 'Exchange Rate',
     catalog: 'Brands & Models',
-    buyback: 'Buyback Prices',
     settings: 'Settings'
   },
   common: {
@@ -336,6 +335,17 @@ export default {
     allCardsNote: 'All cards'
   },
   catalog: {
+    buybackBind: 'Market link',
+    buybackBindHint: 'When linked, the expected price follows the latest buyback price and updates on every fetch; unlink to type it yourself',
+    buybackUnbound: 'Not linked',
+    priceLocked: 'Follows the buyback price; unlink to edit',
+    buybackBound: 'Linked; expected price updated from the market',
+    buybackUnboundDone: 'Unlinked; the expected price keeps its current value and can be edited',
+    buybackAdded: 'Added model {name} and linked it to the market',
+    pinned: 'Pinned',
+    pinnedHint: 'Listed first in the model dropdown when entering a card',
+    selectable: 'Selectable',
+    selectableHint: 'When off, the model no longer appears in the dropdown; items already recorded keep it',
     newSpec: 'New capacity, e.g. 16GB',
     specPriceHint: 'Expected price per stick for this model and capacity (CNY)',
     partNoSpecPrice: 'No expected price for this model × capacity; counted as 0 in the expected profit',
@@ -567,26 +577,17 @@ export default {
     earmark: "Earmarked"
   },
   buyback: {
-    board: 'GPU buyback reference prices',
-    boardHint: 'Buyback prices for good-condition, unopened cards — not selling prices',
-    models: '{n} models',
-    fetchedAt: 'Board time {time}',
-    never: 'Not fetched yet',
-    all: 'All',
-    series: { rtx50: 'RTX 50 series', rtx40: 'RTX 40 series', rtx30: 'RTX 30 series', other: 'Other', professional: 'Professional' },
-    search: 'Search model',
+    addModel: 'Add as model',
+    boundHint: 'The expected price of these models follows this card',
+    title: 'Buyback Prices',
     colPrice: 'Reference price',
-    colChange: 'vs. last',
+    new: 'New',
+    fetchedTime: 'Fetched at',
     floor: '+',
-    since: 'since {date}',
     trend: { stable: 'Flat', up: 'Up', down: 'Down' },
-    period: 'Period',
-    schedule: 'Fetch buyback prices hourly',
-    scheduleHint: 'The source only publishes today’s prices; everything fetched is kept forever',
-    upstreamEmpty: 'No valid prices upstream right now ({status}); showing the last board',
-    fetchDone: 'Fetched {n} models, {changed} price changes',
-    empty: 'No buyback prices yet — click "Fetch now"',
-    footnote: 'Data from cdgpu.cn; final price depends on brand, condition, warranty and inspection. "+" marks a floor price. Click a row for its price history.'
+    schedule: 'Fetch automatically every {h} h',
+    lastEmpty: 'Last fetch had no valid prices ({status}); the board shows an earlier one',
+    empty: 'No buyback prices yet — they are fetched automatically'
   },
   fx: {
     title: 'Exchange Rate',
